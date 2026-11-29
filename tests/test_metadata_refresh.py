@@ -193,7 +193,7 @@ async def test_refresh_songs_partial_originals_preserve_links_and_create_review_
                 "id": 100,
                 "name": "Medley",
                 "originalVersionId": 200,
-                "webLinks": [{"url": "https://touhoudb.com/S/999", "description": "Original"}],
+                "webLinks": [{"url": "https://touhoudb.com/S/999"}],
             }
         ),
     )
@@ -388,7 +388,7 @@ async def test_refresh_songs_shared_original_across_branches_is_not_a_cycle(
                 "id": 100,
                 "name": "Arrangement",
                 "originalVersionId": 200,
-                "webLinks": [{"url": "https://touhoudb.com/S/201", "description": "Original"}],
+                "webLinks": [{"url": "https://touhoudb.com/S/201"}],
             }
         ),
     )
@@ -426,7 +426,7 @@ async def test_refresh_songs_unavailable_original_notes_preserve_metadata(
                 "id": 100,
                 "name": "Uncommitted title",
                 "originalVersionId": 200,
-                "webLinks": [{"url": "https://touhoudb.com/S/201", "description": "Original"}],
+                "webLinks": [{"url": "https://touhoudb.com/S/201"}],
             }
         ),
     )

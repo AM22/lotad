@@ -129,12 +129,15 @@ GROUP BY s.id
 HAVING COUNT(*) = 1 AND BOOL_AND(o.touhoudb_id = 2445);
 ~~~
 
-Refresh follows the primary original-version chain and explicit `Originals:`
-source lists on every non-leaf entry, including the arrangement itself. Shared
+Refresh follows the primary original-version chain and TouhouDB song references
+in notes and enabled web links on every non-leaf entry, including the arrangement
+itself. No `Originals:` heading or link-description label is required. Shared
 branches are resolved once per song. Cycles, depth limits, and failed source
 fetches abort that song's refresh rather than replacing its links with a partial
-set. General song links outside source lists are not treated as originals;
-web links must have a description beginning with `Original` or `Originals`.
+set. Unofficial/Reference web links are included; the separate alternate-versions
+relationship is not traversed. As before, note and web-link song references are
+source candidates, not proof of an official original; their chains are resolved
+and catalog membership still determines which originals can be linked.
 
 The default catalog scrape selects Original entries by ZUN and U2 Akiyama.
 Official themes classified as Arrangement need explicit, reviewed IDs:

@@ -201,7 +201,7 @@ async def test_resolve_original_chain_propagates_missing_extra():
         await object.__new__(TouhouDBClient).resolve_original_chain(1, strict=True)
 
 
-def test_extract_additional_original_ids_excludes_unrelated_references():
+def test_extract_additional_original_ids_preserves_unlabelled_references():
     song = _song(1, 2)
     song.notes = SongNotes(
         english=(
@@ -215,7 +215,7 @@ def test_extract_additional_original_ids_excludes_unrelated_references():
         WebLink(url="https://touhoudb.com/S/4", description="Remix"),
         WebLink(url="https://touhoudb.com/S/5", description="Original", disabled=True),
     ]
-    assert _extract_additional_original_ids(song) == {2, 3}
+    assert _extract_additional_original_ids(song) == {2, 3, 4, 98, 99}
 
 
 async def test_resolve_original_chain_cached_branch_respects_depth_limit():
@@ -229,3 +229,40 @@ async def test_resolve_original_chain_cached_branch_respects_depth_limit():
         pytest.raises(OriginalChainError),
     ):
         await object.__new__(TouhouDBClient).resolve_original_chain(1, max_depth=3, strict=True)
+
+
+async def test_resolve_original_chain_innocence_unofficial_links():
+    # Public references on 20850 are labelled "TouhouDB - <title>", not "Original".
+    extras = [472, 624, 618, 606, 593, 474]
+    graph = {sid: _song(sid, None) for sid in [476, *extras]}
+    graph[20850] = SongDetail.model_validate(
+        {
+            "id": 20850,
+            "name": "二人の結晶-INNOCENCE-",
+            "originalVersionId": 476,
+            "webLinks": [
+                {
+                    "url": f"https://touhoudb.com/S/{sid}",
+                    "category": "Reference",
+                    "description": "TouhouDB - source title",
+                }
+                for sid in extras
+            ]
+            + [
+                {
+                    "url": "https://soundcloud.com/dawn-records/innocence",
+                    "category": "Official",
+                    "description": "Song's Preview/Demo",
+                }
+            ],
+            "alternateVersions": [{"id": 999, "name": "Alternate arrangement"}],
+        }
+    )
+    fetch = AsyncMock(side_effect=lambda sid, **kw: graph[sid])
+    with (
+        patch.object(TouhouDBClient, "get_song", fetch),
+        patch.object(TouhouDBClient, "_fetch_song_notes", AsyncMock(return_value=None)),
+    ):
+        result = await object.__new__(TouhouDBClient).resolve_original_chain(20850, strict=True)
+    assert set(result) == {476, *extras}
+    assert 999 not in [call.args[0] for call in fetch.call_args_list]

@@ -90,7 +90,7 @@ def _extract_youtube_id(url: str) -> str | None:
 
 def _extract_additional_original_ids(detail: SongDetail) -> set[int]:
     """
-    Extract explicitly labelled original-source links from notes and web links.
+    Collect TouhouDB song references from notes and enabled web links.
 
     TouhouDB only supports one ``originalVersionId`` per song, so medleys that
     draw from multiple ZUN originals encode the extras in freeform notes or as
@@ -104,21 +104,11 @@ def _extract_additional_original_ids(detail: SongDetail) -> set[int]:
     ids: set[int] = set()
 
     if detail.notes:
-        for text in (detail.notes.english, detail.notes.original):
-            in_originals = False
-            for line in text.splitlines():
-                heading = re.match(r"^\s*(?:#+\s*)?(?:\*\*)?Originals?\s*:", line, re.IGNORECASE)
-                if heading:
-                    in_originals = True
-                    line = line[heading.end() :]
-                elif not _TOUHOUDB_SONG_RE.search(line):
-                    in_originals = False
-                if in_originals:
-                    ids.update(int(m.group(1)) for m in _TOUHOUDB_SONG_RE.finditer(line))
+        ids.update(int(m.group(1)) for m in _TOUHOUDB_SONG_RE.finditer(detail.notes.all_text()))
 
+    # Unofficial references often use only the song title, with no "Original" label.
     for link in detail.webLinks:
-        # General reference links can point to remixes rather than source material.
-        if not link.disabled and re.match(r"originals?\b", link.description, re.IGNORECASE):
+        if not link.disabled:
             ids.update(int(m.group(1)) for m in _TOUHOUDB_SONG_RE.finditer(link.url))
 
     return ids
@@ -309,7 +299,7 @@ class TouhouDBClient:
         max_depth: int = 10,
         strict: bool = False,
     ) -> list[int]:
-        """Resolve primary chains and explicit source lists at every non-leaf node."""
+        """Resolve primary chains and source references at every non-leaf node."""
         completed: dict[int, list[int]] = {}
         heights: dict[int, int] = {}
         active: set[int] = set()
