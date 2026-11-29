@@ -124,8 +124,8 @@ async def test_resolve_original_chain_reads_medley_source_list(root, parent, ext
     graph = {root: _song(root, parent), parent: _song(parent, 2445), 2445: _song(2445, None)}
     graph.update({sid: _song(sid, None) for sid in extras})
     notes = SongNotes(
-        original="Originals:\\n"
-        + "\\n".join(f"[Source](http://touhoudb.com/S/{sid})" for sid in [parent, *extras])
+        original="Originals:\n"
+        + "\n".join(f"[Source](http://touhoudb.com/S/{sid})" for sid in [parent, *extras])
     )
     get_song = AsyncMock(side_effect=lambda sid, **kw: graph[sid])
     get_notes = AsyncMock(side_effect=lambda sid, **kw: notes if sid == root else None)

@@ -104,10 +104,9 @@ def _extract_additional_original_ids(detail: SongDetail) -> set[int]:
     ids: set[int] = set()
 
     if detail.notes:
-        # TouhouDB notes may contain literal escaped newlines from older imports.
         for text in (detail.notes.english, detail.notes.original):
             in_originals = False
-            for line in text.replace("\\n", "\n").splitlines():
+            for line in text.splitlines():
                 heading = re.match(r"^\s*(?:#+\s*)?(?:\*\*)?Originals?\s*:", line, re.IGNORECASE)
                 if heading:
                     in_originals = True
