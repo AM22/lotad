@@ -129,11 +129,31 @@ GROUP BY s.id
 HAVING COUNT(*) = 1 AND BOOL_AND(o.touhoudb_id = 2445);
 ~~~
 
-Refresh uses the existing original-chain resolver. It still reads extra source
-references only from the penultimate node, so it does not yet recover all sources
-listed on a medley's own entry. The catalog also excludes some official themes
-typed Arrangement and some non-ZUN composers; rerunning the existing scraper
-does not fill those gaps. Resolver and catalog improvements are separate work.
+Refresh follows the primary original-version chain and TouhouDB song references
+in notes and enabled web links on every non-leaf entry, including the arrangement
+itself. No `Originals:` heading or link-description label is required. Shared
+branches are resolved once per song. Cycles, depth limits, and failed source
+fetches abort that song's refresh rather than replacing its links with a partial
+set. Unofficial/Reference web links are included; the separate alternate-versions
+relationship is not traversed. As before, note and web-link song references are
+source candidates, not proof of an official original; their chains are resolved
+and catalog membership still determines which originals can be linked.
+
+The default catalog scrape selects Original entries by ZUN and U2 Akiyama.
+Official themes classified as Arrangement need explicit, reviewed IDs:
+
+~~~sh
+uv run lotad originals scrape --song-id 107 --song-id 811 --dry-run
+uv run lotad originals scrape --song-id 107 --song-id 811
+~~~
+
+These IDs are Snow or Cherry Petal and Newshound, respectively. The targeted
+scrape upserts catalog entries and links waiting missing-original tasks; it does
+not re-run source discovery for every arrangement. Refresh affected songs after
+backfilling. `refresh-metadata --song-id` expects **internal LOTAD song IDs**,
+whereas `originals scrape --song-id` expects **TouhouDB IDs**. Previously selected
+Eastern Story-only songs can stop matching the query above once catalog links
+are filled, so retain their internal IDs before backfilling.
 
 ### Refresh semantics and migrations
 
