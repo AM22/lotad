@@ -3,8 +3,6 @@
 SQL queries and investigation steps for each task type. Run these against the
 Postgres database to gather context before resolving a task.
 
-For local validation, see [playlist sync and metadata refresh tests](docs/testing-sync.md).
-
 ---
 
 ## DROPPED_VIDEO
