@@ -477,7 +477,7 @@ class IngestPipeline:
     ) -> None:
         # Check for existing active entry (removed_at IS NULL)
         existing = conn.execute(
-            sa.select(playlist_songs.c.id).where(
+            sa.select(playlist_songs.c.id, playlist_songs.c.youtube_video_id).where(
                 sa.and_(
                     playlist_songs.c.song_id == song_id,
                     playlist_songs.c.playlist_id == playlist_db_id,
@@ -497,6 +497,9 @@ class IngestPipeline:
                     source_type=source,
                     youtube_timestamp_seconds=youtube_timestamp_seconds,
                 )
+            )
+            self._resolve_replaced_video_tasks(
+                conn, song_id, playlist_db_id, existing.youtube_video_id, yt_video_id
             )
             return
 
@@ -541,6 +544,72 @@ class IngestPipeline:
             )
             .on_conflict_do_nothing()
         )
+
+    def _resolve_replaced_video_tasks(
+        self,
+        conn: Connection,
+        song_id: int,
+        playlist_db_id: int,
+        old_video_id: int | None,
+        new_video_id: int,
+    ) -> None:
+        """Resolve dropped tasks for an upload replaced in the same playlist."""
+        if old_video_id is None or old_video_id == new_video_id:
+            return
+        replacement = conn.execute(
+            sa.select(youtube_videos.c.video_id).where(
+                youtube_videos.c.id == new_video_id,
+                youtube_videos.c.is_available.is_(True),
+            )
+        ).scalar_one_or_none()
+        if replacement is None:
+            return
+        # A composite upload remains unresolved until all of its tracks have replacements.
+        old_link = conn.execute(
+            sa.select(playlist_songs.c.id)
+            .where(
+                playlist_songs.c.playlist_id == playlist_db_id,
+                playlist_songs.c.youtube_video_id == old_video_id,
+                playlist_songs.c.removed_at.is_(None),
+            )
+            .limit(1)
+        ).first()
+        if old_link is not None:
+            return
+        candidates = (
+            conn.execute(
+                sa.select(tasks)
+                .where(
+                    tasks.c.task_type == TaskType.DROPPED_VIDEO,
+                    tasks.c.status == TaskStatus.OPEN,
+                    tasks.c.related_video_id == old_video_id,
+                    sa.or_(tasks.c.related_song_id == song_id, tasks.c.related_song_id.is_(None)),
+                )
+                .with_for_update()
+            )
+            .mappings()
+            .all()
+        )
+        for task in candidates:
+            data = dict(task["data"] or {})
+            source_playlist = data.get("source_playlist_db_id") or data.get("playlist_db_id")
+            if str(source_playlist) != str(playlist_db_id):
+                continue
+            conn.execute(
+                tasks.update()
+                .where(tasks.c.id == task["id"])
+                .values(
+                    status=TaskStatus.RESOLVED,
+                    resolved_at=sa.func.now(),
+                    data=data
+                    | {
+                        "auto_resolved_by": "ingest_replacement",
+                        "resolved_song_id": song_id,
+                        "replacement_video_id": replacement,
+                    },
+                )
+            )
+            logger.info(f"Resolved dropped-video task #{task['id']} with replacement {replacement}")
 
     def _create_task(
         self,

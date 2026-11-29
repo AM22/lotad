@@ -12,11 +12,14 @@ import sqlalchemy as sa
 from lotad.db.models import (
     SourceType,
     TaskStatus,
+    TaskType,
     playlist_songs,
     playlists,
     tasks,
     youtube_videos,
 )
+from lotad.ingestion import pipeline as ingestion_pipeline
+from lotad.ingestion.pipeline import IngestPipeline
 from lotad.ingestion.youtube_client import PlaylistItem
 from lotad.sync import playlist_sync
 from lotad.sync.playlist_sync import (
@@ -453,3 +456,76 @@ async def test_sync_run_does_not_count_unmatched_video_as_added(sync_db, monkeyp
     report = await syncer.run(None)
     assert report.per_playlist["high"].added == 0
     assert report.per_playlist["high"].unmatched == 1
+
+
+@pytest.mark.parametrize(
+    ("source_playlist", "related_song", "status", "available", "matched", "partial", "resolved"),
+    [
+        (1, 1, TaskStatus.OPEN, True, True, False, True),
+        (1, None, TaskStatus.OPEN, True, True, False, True),
+        (2, 1, TaskStatus.OPEN, True, True, False, False),
+        (None, 1, TaskStatus.OPEN, True, True, False, False),
+        (1, 2, TaskStatus.OPEN, True, True, False, False),
+        (1, 1, TaskStatus.DISMISSED, True, True, False, False),
+        (1, 1, TaskStatus.OPEN, False, True, False, False),
+        (1, 1, TaskStatus.OPEN, True, False, False, False),
+        (1, None, TaskStatus.OPEN, True, True, True, False),
+    ],
+)
+async def test_ingest_video_replacement_closes_only_matching_dropped_tasks(
+    sync_db,
+    monkeypatch,
+    source_playlist,
+    related_song,
+    status,
+    available,
+    matched,
+    partial,
+    resolved,
+):
+    with sync_db.begin() as conn:
+        conn.execute(
+            tasks.insert().values(
+                id=1,
+                task_type=TaskType.DROPPED_VIDEO,
+                title="Dropped old upload",
+                status=status,
+                related_video_id=1,
+                related_song_id=related_song,
+                data={"playlist_db_id": source_playlist, "note": "keep context"},
+            )
+        )
+        if partial:
+            conn.execute(
+                playlist_songs.insert().values(
+                    song_id=2,
+                    playlist_id=1,
+                    youtube_video_id=1,
+                    source_type=SourceType.COMPOSITE_VIDEO,
+                )
+            )
+    pipeline = IngestPipeline.__new__(IngestPipeline)
+    pipeline._engine = sync_db
+    pipeline._tdb = SimpleNamespace(
+        lookup_by_youtube_url=AsyncMock(return_value={} if matched else None)
+    )
+    monkeypatch.setattr(pipeline, "_upsert_youtube_video", lambda item, conn: 2)
+    monkeypatch.setattr(pipeline, "_create_task", MagicMock())
+    monkeypatch.setattr(ingestion_pipeline, "apply_touhoudb_detail", AsyncMock(return_value=1))
+
+    await pipeline.ingest_video(make_item("new", available=available), playlist_db_id=1)
+
+    with sync_db.connect() as conn:
+        task = conn.execute(sa.select(tasks).where(tasks.c.id == 1)).mappings().one()
+        assert task["status"] == (TaskStatus.RESOLVED if resolved else status)
+        assert task["data"]["note"] == "keep context"
+        if resolved:
+            assert task["resolved_at"] is not None
+            assert task["data"]["replacement_video_id"] == "new"
+            assert task["data"]["resolved_song_id"] == 1
+            link = (
+                conn.execute(sa.select(playlist_songs).where(playlist_songs.c.id == 1))
+                .mappings()
+                .one()
+            )
+            assert link["youtube_video_id"] == 2
