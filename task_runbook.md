@@ -3,6 +3,40 @@
 SQL queries and investigation steps for each task type. Run these against the
 Postgres database to gather context before resolving a task.
 
+
+## Touhou Wiki enrichment with a browser
+
+When the direct HTTP client encounters Cloudflare challenges, use a visible
+browser session:
+
+```sh
+uv run lotad originals enrich --game EoSD --dry-run --browser
+```
+
+LOTAD uses installed Google Chrome, or Playwright Chromium if Chrome is
+unavailable. To install Chromium:
+
+```sh
+uv run playwright install chromium
+```
+
+Keep the opened window available. If a challenge appears, complete it there;
+LOTAD waits up to 120 seconds and resumes automatically when API JSON loads.
+Use `--browser-challenge-timeout 300` to allow more time. A closed window or an
+unfinished challenge stops the operation with an error. Browser automation may
+still be challenged or blocked; this option does not guarantee access.
+
+All requests stay inside the same browser session. Its temporary profile is
+separate from your personal browser and removed when the command exits normally
+or unwinds an error. No cookies are exported to the HTTP client. Successful API
+responses are cached in memory for the current run; browser mode does not use
+the HTTP client's disk cache. A new command starts a fresh session.
+
+The parser, matching, and review-task behavior are shared with HTTP mode.
+`--dry-run` prevents database writes in either mode. Omit it to apply enrichment
+once the preview is satisfactory. Live writes commit per theme/task operation;
+a later browser failure does not roll back earlier committed themes.
+
 ---
 
 ## DROPPED_VIDEO
