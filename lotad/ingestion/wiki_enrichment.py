@@ -152,6 +152,8 @@ def update_original_song_stage_boss(
     stage: int,
     is_boss: bool,
     conn: Connection,
+    *,
+    dry_run: bool = False,
 ) -> tuple[bool, bool]:
     """Update ``stage`` / ``is_boss`` on one row.
 
@@ -167,7 +169,7 @@ def update_original_song_stage_boss(
     ).one()
     stage_changed = existing.stage != stage
     is_boss_changed = bool(existing.is_boss) != bool(is_boss)
-    if stage_changed or is_boss_changed:
+    if (stage_changed or is_boss_changed) and not dry_run:
         conn.execute(
             original_songs.update()
             .where(original_songs.c.id == original_song_id)
@@ -181,6 +183,8 @@ def link_character_to_original(
     character_id: int,
     confidence: ConfidenceLevel,
     conn: Connection,
+    *,
+    dry_run: bool = False,
 ) -> str:
     """Insert or upgrade a character link.
 
@@ -200,6 +204,8 @@ def link_character_to_original(
     ).one_or_none()
 
     if existing is None:
+        if dry_run:
+            return "inserted"
         conn.execute(
             pg_insert(original_song_characters).values(
                 original_song_id=original_song_id,
@@ -215,6 +221,8 @@ def link_character_to_original(
         else str(existing.confidence)
     )
     if _CONFIDENCE_RANK[confidence.value] > _CONFIDENCE_RANK[existing_value]:
+        if dry_run:
+            return "upgraded"
         conn.execute(
             original_song_characters.update()
             .where(
@@ -256,6 +264,7 @@ def create_review_character_mapping_task(
     title: str,
     data: dict[str, Any],
     conn: Connection,
+    dry_run: bool = False,
 ) -> bool:
     """Create a ``REVIEW_CHARACTER_MAPPING`` task, deduping by ``original_song_id``.
 
@@ -278,10 +287,14 @@ def create_review_character_mapping_task(
             )
         ).first()
         if existing:
-            conn.execute(
-                tasks.update().where(tasks.c.id == existing[0]).values(title=title, data=data)
-            )
+            if not dry_run:
+                conn.execute(
+                    tasks.update().where(tasks.c.id == existing[0]).values(title=title, data=data)
+                )
             return False
+
+    if dry_run:
+        return True
 
     conn.execute(
         tasks.insert().values(
@@ -299,6 +312,7 @@ def create_fill_missing_info_task(
     title: str,
     data: dict[str, Any],
     conn: Connection,
+    dry_run: bool = False,
 ) -> bool:
     """Surface an unmatched theme heading for manual lookup.
 
@@ -315,15 +329,19 @@ def create_fill_missing_info_task(
                     tasks.c.task_type == TaskType.FILL_MISSING_INFO,
                     tasks.c.status == TaskStatus.OPEN,
                     tasks.c.data["work_id"].as_integer() == int(work_id),
-                    tasks.c.data["japanese_title"].astext == japanese_title,
+                    tasks.c.data["japanese_title"].as_string() == japanese_title,
                 )
             )
         ).first()
         if existing:
-            conn.execute(
-                tasks.update().where(tasks.c.id == existing[0]).values(title=title, data=data)
-            )
+            if not dry_run:
+                conn.execute(
+                    tasks.update().where(tasks.c.id == existing[0]).values(title=title, data=data)
+                )
             return False
+
+    if dry_run:
+        return True
 
     conn.execute(
         tasks.insert().values(

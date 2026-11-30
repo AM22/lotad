@@ -410,26 +410,24 @@ async def _enrich_one_game(
         if original_song_id is None:
             stats["themes_unmatched"] += 1
             console.print(f"  [red]?[/red] {heading_line!r} — no match for {japanese_title!r}")
-            if not dry_run:
-                with engine.begin() as conn:
-                    if create_fill_missing_info_task(
-                        title=(
-                            f"Wiki theme not in DB: {japanese_title!r} ({game.works_short_name})"
-                        ),
-                        data={
-                            "work_id": work_id,
-                            "work_short_name": game.works_short_name,
-                            "wiki_slug": game.wiki_slug,
-                            "wiki_heading": heading_line,
-                            "japanese_title": japanese_title,
-                            "stage": parsed.stage,
-                            "is_boss": parsed.is_boss,
-                            "wiki_character_name": parsed.character_name,
-                            "source": "touhouwiki_enrich",
-                        },
-                        conn=conn,
-                    ):
-                        stats["tasks_fill_missing"] += 1
+            with engine.connect() if dry_run else engine.begin() as conn:
+                if create_fill_missing_info_task(
+                    title=(f"Wiki theme not in DB: {japanese_title!r} ({game.works_short_name})"),
+                    data={
+                        "work_id": work_id,
+                        "work_short_name": game.works_short_name,
+                        "wiki_slug": game.wiki_slug,
+                        "wiki_heading": heading_line,
+                        "japanese_title": japanese_title,
+                        "stage": parsed.stage,
+                        "is_boss": parsed.is_boss,
+                        "wiki_character_name": parsed.character_name,
+                        "source": "touhouwiki_enrich",
+                    },
+                    conn=conn,
+                    dry_run=dry_run,
+                ):
+                    stats["tasks_fill_missing"] += 1
             continue
 
         stats["themes_matched"] += 1
@@ -441,41 +439,37 @@ async def _enrich_one_game(
                 f"  [green]match[/green] {japanese_title!r} → "
                 f"stage={parsed.stage} is_boss={parsed.is_boss}{char_str}{midboss_str}"
             )
-            if parsed.character_name:
-                stats["char_links_high"] += 1
-        else:
-            with engine.begin() as conn:
-                stage_changed, is_boss_changed = update_original_song_stage_boss(
-                    original_song_id, parsed.stage, parsed.is_boss, conn
-                )
-                if stage_changed:
-                    stats["stage_updates"] += 1
-                if is_boss_changed:
-                    stats["is_boss_updates"] += 1
+        with engine.connect() if dry_run else engine.begin() as conn:
+            stage_changed, is_boss_changed = update_original_song_stage_boss(
+                original_song_id, parsed.stage, parsed.is_boss, conn, dry_run=dry_run
+            )
+            if stage_changed:
+                stats["stage_updates"] += 1
+            if is_boss_changed:
+                stats["is_boss_updates"] += 1
 
-                if parsed.character_name:
-                    character_id = match_character_by_name(parsed.character_name, conn)
-                    if character_id is None:
-                        stats["char_unresolved"] += 1
-                        console.print(
-                            f"  [red]?[/red] character not in DB: "
-                            f"{parsed.character_name!r} ({heading_line})"
-                        )
-                    else:
-                        outcome = link_character_to_original(
-                            original_song_id,
-                            character_id,
-                            ConfidenceLevel.HIGH,
-                            conn,
-                        )
-                        if outcome in {"inserted", "upgraded"}:
-                            stats["char_links_high"] += 1
-                        if parsed.is_boss:
-                            upsert_character_work(character_id, work_id, AppearanceType.BOSS, conn)
-                        elif parsed.is_midboss:
-                            upsert_character_work(
-                                character_id, work_id, AppearanceType.MIDBOSS, conn
-                            )
+            if parsed.character_name:
+                character_id = match_character_by_name(parsed.character_name, conn)
+                if character_id is None:
+                    stats["char_unresolved"] += 1
+                    console.print(
+                        f"  [red]?[/red] character not in DB: "
+                        f"{parsed.character_name!r} ({heading_line})"
+                    )
+                else:
+                    outcome = link_character_to_original(
+                        original_song_id,
+                        character_id,
+                        ConfidenceLevel.HIGH,
+                        conn,
+                        dry_run=dry_run,
+                    )
+                    if outcome in {"inserted", "upgraded"}:
+                        stats["char_links_high"] += 1
+                    if parsed.is_boss and not dry_run:
+                        upsert_character_work(character_id, work_id, AppearanceType.BOSS, conn)
+                    elif parsed.is_midboss and not dry_run:
+                        upsert_character_work(character_id, work_id, AppearanceType.MIDBOSS, conn)
 
         # Spell-card-derived stage-theme characters — only for non-boss
         # stage themes on games with the spell-card system.
@@ -529,60 +523,61 @@ async def _link_spell_card_owners(
     if stage not in cache:
         cache[stage] = await client.get_spell_card_owners(game.wiki_slug, stage)
     owner_names = cache[stage]
-    if owner_names is None:
-        return
+    page_missing = owner_names is None
+    if page_missing:
+        console.print(
+            f"  [yellow]stage {stage}[/yellow] {japanese_title!r} — "
+            "spell-card page not found; manual character review required"
+        )
 
     # Dedupe while preserving first-seen order for stable task data payloads.
     seen: set[str] = set()
     unique_owners: list[str] = []
-    for n in owner_names:
+    for n in owner_names or []:
         if n not in seen:
             seen.add(n)
             unique_owners.append(n)
 
-    candidate_ids: list[tuple[str, int | None]] = []
-    if not dry_run:
-        with engine.begin() as conn:
-            for owner in unique_owners:
-                cid = match_character_by_name(owner, conn)
-                candidate_ids.append((owner, cid))
-                if cid is None:
-                    stats["char_unresolved"] += 1
-                    continue
-                outcome = link_character_to_original(
-                    original_song_id, cid, ConfidenceLevel.MEDIUM, conn
-                )
-                if outcome in {"inserted", "upgraded"}:
-                    stats["char_links_medium"] += 1
-
-            inserted = create_review_character_mapping_task(
-                title=(
-                    f"Review characters for {japanese_title!r} "
-                    f"({game.works_short_name} stage {stage})"
-                ),
-                data={
-                    "original_song_id": original_song_id,
-                    "work_id": work_id,
-                    "work_short_name": game.works_short_name,
-                    "wiki_slug": game.wiki_slug,
-                    "wiki_heading": heading_line,
-                    "japanese_title": japanese_title,
-                    "stage": stage,
-                    "spell_card_owners": unique_owners,
-                    "note": (
-                        "Spell-card owners include both boss and midbosses; "
-                        "midbosses without spell cards (e.g. Lily White, Daiyousei) "
-                        "are not captured automatically and may need to be added."
-                    ),
-                    "source": "touhouwiki_enrich",
-                },
-                conn=conn,
+    with engine.connect() if dry_run else engine.begin() as conn:
+        for owner in unique_owners:
+            cid = match_character_by_name(owner, conn)
+            if cid is None:
+                stats["char_unresolved"] += 1
+                console.print(f"  [red]?[/red] character not in DB: {owner!r} ({heading_line})")
+                continue
+            outcome = link_character_to_original(
+                original_song_id, cid, ConfidenceLevel.MEDIUM, conn, dry_run=dry_run
             )
-            if inserted:
-                stats["tasks_review_character"] += 1
-    else:
-        # Dry-run summary line per stage theme.
-        stats["char_links_medium"] += len(unique_owners)
+            if outcome in {"inserted", "upgraded"}:
+                stats["char_links_medium"] += 1
+
+        inserted = create_review_character_mapping_task(
+            title=(
+                f"Review characters for {japanese_title!r} ({game.works_short_name} stage {stage})"
+            ),
+            data={
+                "original_song_id": original_song_id,
+                "work_id": work_id,
+                "work_short_name": game.works_short_name,
+                "wiki_slug": game.wiki_slug,
+                "wiki_heading": heading_line,
+                "japanese_title": japanese_title,
+                "stage": stage,
+                "spell_card_owners": unique_owners,
+                "spell_card_page_missing": page_missing,
+                "note": (
+                    "Spell-card owners include both boss and midbosses; "
+                    "midbosses without spell cards (e.g. Lily White, Daiyousei) "
+                    "are not captured automatically and may need to be added."
+                ),
+                "source": "touhouwiki_enrich",
+            },
+            conn=conn,
+            dry_run=dry_run,
+        )
+        if inserted:
+            stats["tasks_review_character"] += 1
+    if dry_run:
         console.print(f"  [dim]stage {stage}[/dim] {japanese_title!r} → owners={unique_owners!r}")
 
 
