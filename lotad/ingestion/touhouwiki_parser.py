@@ -284,7 +284,7 @@ def parse_music_rooms(wikitext: str) -> dict[str, str]:
             raise ValueError("MusicRoom has an empty category or title")
         # Multiple unused tracks can share this category. Their intended roles
         # in comments are not evidence of a stage or character in the game.
-        if clean_wiki_text(category).casefold() == "unused":
+        if re.match(r"^unused\b", clean_wiki_text(category), re.IGNORECASE):
             continue
         if category in sections:
             raise ValueError(f"Duplicate MusicRoom category: {category}")
