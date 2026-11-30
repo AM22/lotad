@@ -7,7 +7,11 @@ import asyncio
 import click
 
 from lotad.cli.tasks._group import tasks
-from lotad.cli.tasks._shared import console
+from lotad.cli.tasks._shared import _get_data, console
+from lotad.cli.tasks._wiki_wizards import (
+    _resolve_wiki_character_mapping,
+    _resolve_wiki_missing_theme,
+)
 from lotad.cli.tasks._wizards import (
     _resolve_deduplicate_songs,
     _resolve_dropped_video,
@@ -36,6 +40,7 @@ def tasks_resolve(task_id: int) -> None:
 
     task = ctx["task"]
     tt = str(task["task_type"])
+    is_wiki_task = _get_data(task).get("source") == "touhouwiki_enrich"
 
     if str(task["status"]) == TaskStatus.RESOLVED:
         console.print(f"[green]Task #{task_id} is already resolved.[/green]")
@@ -54,6 +59,10 @@ def tasks_resolve(task_id: int) -> None:
         _resolve_missing_lyricist(task_id, ctx)
     elif tt == TaskType.DROPPED_VIDEO:
         _resolve_dropped_video(task_id, ctx)
+    elif tt == TaskType.REVIEW_CHARACTER_MAPPING and is_wiki_task:
+        _resolve_wiki_character_mapping(task_id, ctx)
+    elif tt == TaskType.FILL_MISSING_INFO and is_wiki_task:
+        _resolve_wiki_missing_theme(task_id, ctx)
     elif tt == TaskType.FILL_MISSING_INFO:
         _resolve_fill_missing_info(task_id, ctx)
     else:

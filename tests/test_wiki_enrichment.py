@@ -33,7 +33,12 @@ def test_update_original_song_stage_boss_dry_run_only_reads(stage, boss, expecte
         (ConfidenceLevel.HIGH, ConfidenceLevel.MEDIUM, "unchanged"),
     ],
 )
-def test_link_character_to_original_dry_run_predicts_without_writes(existing, requested, expected):
+def test_link_character_to_original_dry_run_predicts_without_writes(
+    monkeypatch, existing, requested, expected
+):
+    monkeypatch.setattr(
+        "lotad.ingestion.wiki_enrichment.has_reviewed_character_mapping", lambda *args: False
+    )
     conn = MagicMock()
     conn.execute.return_value.one_or_none.return_value = (
         SimpleNamespace(confidence=existing) if existing is not None else None

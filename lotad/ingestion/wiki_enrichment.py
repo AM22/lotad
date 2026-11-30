@@ -52,6 +52,48 @@ _CONFIDENCE_RANK: dict[str, int] = {
 _TITLE_SIMILARITY_THRESHOLD = 0.85
 
 
+def has_reviewed_character_mapping(original_song_id: int, conn: Connection) -> bool:
+    """Return whether a human confirmed this original's character set."""
+    return (
+        conn.execute(
+            sa.select(tasks.c.id)
+            .where(
+                tasks.c.task_type == TaskType.REVIEW_CHARACTER_MAPPING,
+                tasks.c.status == TaskStatus.RESOLVED,
+                tasks.c.data["original_song_id"].as_integer() == original_song_id,
+                tasks.c.data["resolution_action"].as_string() == "confirm_characters",
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
+def find_reviewed_original_song(work_id: int, japanese_title: str, conn: Connection) -> int | None:
+    """Reuse a human's wiki-to-catalog match while the target still belongs to the work."""
+    row = (
+        conn.execute(
+            sa.select(original_songs.c.id)
+            .join(
+                tasks, tasks.c.data["resolved_original_song_id"].as_integer() == original_songs.c.id
+            )
+            .where(
+                tasks.c.task_type == TaskType.FILL_MISSING_INFO,
+                tasks.c.status == TaskStatus.RESOLVED,
+                tasks.c.data["source"].as_string() == "touhouwiki_enrich",
+                tasks.c.data["work_id"].as_integer() == work_id,
+                tasks.c.data["japanese_title"].as_string() == japanese_title,
+                original_songs.c.work_id == work_id,
+            )
+            .order_by(tasks.c.resolved_at.desc(), tasks.c.id.desc())
+            .limit(1)
+        )
+        .mappings()
+        .first()
+    )
+    return int(row["id"]) if row is not None else None
+
+
 def get_work_by_short_name(short_name: str, conn: Connection) -> int | None:
     row = conn.execute(sa.select(works.c.id).where(works.c.short_name == short_name)).one_or_none()
     return row[0] if row else None
@@ -194,6 +236,8 @@ def link_character_to_original(
     Never demotes — a HIGH link is preserved across re-runs even if the
     wiki only supports MEDIUM the second time around.
     """
+    if has_reviewed_character_mapping(original_song_id, conn):
+        return "unchanged"
     existing = conn.execute(
         sa.select(original_song_characters.c.confidence).where(
             sa.and_(

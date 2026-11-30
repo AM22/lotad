@@ -20,6 +20,7 @@ async def test_enrich_one_game_resolves_characters_and_counts_changes(
         return_value={"Stage 5 boss - Sakuya Izayoi's theme": "'''月時計'''"}
     )
     monkeypatch.setattr(cli, "get_work_by_short_name", lambda *args: 1)
+    monkeypatch.setattr(cli, "find_reviewed_original_song", lambda *args: None)
     monkeypatch.setattr(
         cli, "list_originals_for_work", lambda *args: [SimpleNamespace(id=2, name="月時計")]
     )
@@ -66,6 +67,7 @@ async def test_link_spell_card_owners_reviews_missing_pages_and_resolves_names(
     monkeypatch.setattr(cli, "match_character_by_name", matcher)
     monkeypatch.setattr(cli, "link_character_to_original", link)
     monkeypatch.setattr(cli, "create_review_character_mapping_task", create)
+    monkeypatch.setattr(cli, "has_reviewed_character_mapping", lambda *args: False)
     stats = {"char_unresolved": 0, "char_links_medium": 0, "tasks_review_character": 0}
     await cli._link_spell_card_owners(
         client=client,
