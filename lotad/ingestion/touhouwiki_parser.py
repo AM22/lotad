@@ -215,6 +215,11 @@ def parse_spell_card_owners(wikitext: str) -> list[str]:
             if not tmpl.has(param_name):
                 continue
             value = str(tmpl.get(param_name).value).strip()
+            owner_code = mwparserfromhell.parse(value)
+            for nested in reversed(owner_code.filter_templates()):
+                if str(nested.name).strip().lower() == "spell card info/owner" and nested.has("1"):
+                    owner_code.replace(nested, str(nested.get("1").value).strip())
+            value = str(owner_code)
             value = _WIKI_LINK_RE.sub(r"\1", value)
             value = value.strip().strip("\"'")
             if value:

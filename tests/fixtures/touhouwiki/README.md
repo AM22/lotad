@@ -11,3 +11,7 @@ automated access through the wiki's bot protection.
 
 Source: Touhou Wiki (https://en.touhouwiki.net/). Text is available under
 Creative Commons Attribution-ShareAlike; see https://en.touhouwiki.net/wiki/Touhou_Wiki:Copyrights.
+
+The eosd_stage2.json response was captured through LOTAD's visible browser
+transport on 2026-11-29 using the same parse endpoint (prop=wikitext). It
+contains 15 Spell Card Info entries with nested Spell Card Info/owner wrappers.
