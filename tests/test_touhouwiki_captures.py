@@ -258,3 +258,28 @@ def test_unused_tracks_are_excluded_before_duplicate_category_check(include_used
     assert [extract_japanese_title(body) for body in sections.values()] == (
         ["Used stage music"] if include_used else []
     )
+
+
+@pytest.mark.parametrize(
+    "category",
+    [
+        "Unused (original version)",
+        "unused (alternate theme)",
+        "Unused theme",
+        "Unused - alternate version",
+        "UNUSED (Music Room)",
+    ],
+)
+def test_unused_category_with_description_is_excluded(category):
+    text = (
+        f"{{{{MusicRoom|category={category}|title=Unused one}}}}"
+        f"{{{{MusicRoom|category={category}|title=Unused two}}}}"
+        "{{MusicRoom|category=Stage 1 theme|title=Used music}}"
+    )
+    assert list(parse_music_rooms(text)) == ["Stage 1 theme"]
+
+
+def test_unused_filter_requires_a_leading_whole_word():
+    for category in ("Unusedness", "Stage 1 theme (unused arrangement)"):
+        text = f"{{{{MusicRoom|category={category}|title=Music}}}}"
+        assert list(parse_music_rooms(text)) == [category]
