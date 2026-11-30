@@ -343,3 +343,46 @@ async def test_special_theme_review_keeps_metadata_and_is_reused(engine):
     assert stats["themes_matched"] == 1
     assert stats["tasks_fill_missing"] == stats["stage_updates"] == 0
     assert _task(engine, 2)["status"] == TaskStatus.RESOLVED
+
+
+async def test_versus_manual_match_preserves_classification_and_reuses_character_mapping(engine):
+    data = dict(_task(engine, 2)["data"])
+    data.update(stage=None, is_boss=False, character_only=True, metadata_needs_review=False)
+    with engine.begin() as conn:
+        conn.execute(models.tasks.update().where(models.tasks.c.id == 2).values(data=data))
+        conn.execute(
+            models.original_songs.update()
+            .where(models.original_songs.c.id == 20)
+            .values(
+                stage=5,
+                is_boss=True,
+            )
+        )
+    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input="M\n20\ny\n")
+    assert result.exit_code == 0, result.output
+    assert "character association only" in result.output
+    assert "keep existing" in result.output
+    with engine.connect() as conn:
+        original = wiki_review.get_original(conn, 20)
+        assert original["stage"] == 5 and original["is_boss"] is True
+    client = MagicMock()
+    client.get_song_listing = AsyncMock(
+        return_value={
+            "[[Sakuya Izayoi]]'s theme": (
+                "{{MusicRoom|category=[[Sakuya Izayoi]]'s theme|title=Alternate wiki title}}"
+            ),
+        }
+    )
+    stats = await originals_cli._enrich_one_game(
+        client=client,
+        game=GAMES_BY_SHORT_NAME["EoSD"],
+        engine=engine,
+        dry_run=False,
+        no_spell_cards=True,
+    )
+    assert stats["themes_matched"] == stats["char_links_high"] == 1
+    assert stats["stage_updates"] == stats["is_boss_updates"] == stats["tasks_fill_missing"] == 0
+    with engine.connect() as conn:
+        assert wiki_review.list_original_characters(conn, 20)[0]["id"] == 3
+        original = wiki_review.get_original(conn, 20)
+        assert original["stage"] == 5 and original["is_boss"] is True

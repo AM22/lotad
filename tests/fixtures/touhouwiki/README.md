@@ -15,3 +15,9 @@ Creative Commons Attribution-ShareAlike; see https://en.touhouwiki.net/wiki/Touh
 The eosd_stage2.json response was captured through LOTAD's visible browser
 transport on 2026-11-29 using the same parse endpoint (prop=wikitext). It
 contains 15 Spell Card Info entries with nested Spell Card Info/owner wrappers.
+
+The audit/ directory contains MusicRoom excerpts captured via the visible browser
+on 2026-11-29 for all 21 configured games, including TH03/09/19. Music excerpts
+retain category/title/titleEN fields verbatim; surrounding prose and other fields
+are omitted. They are excerpts, not complete API response recordings. Spell-card
+responses retain full API JSON. Source page titles are included in each file.

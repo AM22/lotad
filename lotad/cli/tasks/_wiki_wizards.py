@@ -155,9 +155,16 @@ def _resolve_wiki_missing_theme(task_id: int, ctx: dict[str, Any]) -> None:
         "Local original song ID", type=click.Choice([str(row["id"]) for row in originals])
     )
     original = next(row for row in originals if row["id"] == int(selected))
-    if data.get("metadata_needs_review") is True and data.get("stage") is None:
+    if (
+        data.get("metadata_needs_review") is True or data.get("character_only") is True
+    ) and data.get("stage") is None:
+        classification = (
+            "Source provides a character association only"
+            if data.get("character_only")
+            else "Source stage classification is unavailable"
+        )
         metadata_preview = (
-            "Source stage classification is unavailable; keep existing "
+            f"{classification}; keep existing "
             f"stage={original['stage']} and is_boss={original['is_boss']}."
         )
     else:

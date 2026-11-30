@@ -6,11 +6,14 @@ is parsed structurally without fetching or expanding arbitrary wiki templates.
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 from dataclasses import dataclass
 
 import mwparserfromhell
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -29,6 +32,7 @@ class ThemeHeading:
     is_midboss: bool = False
     is_phantasm: bool = False
     character_names: tuple[str, ...] = ()
+    character_only: bool = False
 
 
 # Strips a trailing ``- X's theme`` (or `` - X theme``) from a heading.  Owner
@@ -96,6 +100,9 @@ def parse_section_heading(line: str, *, final_stage_number: int) -> ThemeHeading
     stage: int
     rest: str
     stage_match = _STAGE_PREFIX_RE.match(prefix_lower)
+    if stage_match is None and links and line.lstrip().startswith("[["):
+        # LLS places the player's name before "Stage 1 theme".
+        stage_match = re.search(r"\bstage\s+(\d+)[a-z]?\b", prefix_lower)
     if stage_match:
         stage = int(stage_match.group(1))
         rest = prefix_lower[stage_match.end() :].strip()
@@ -115,6 +122,16 @@ def parse_section_heading(line: str, *, final_stage_number: int) -> ThemeHeading
         rest = prefix_lower[len("phantasm") :].strip()
     else:
         if "last word" not in prefix_lower and "last spell" not in prefix_lower:
+            if links and line.lstrip().startswith("[[") and re.search(r"\btheme\b", raw, re.I):
+                # Versus/character themes establish association, not numbered
+                # stages or a main-boss role. Preserve existing classification.
+                return ThemeHeading(
+                    stage=None,
+                    is_boss=False,
+                    character_name=links[0],
+                    character_names=links,
+                    character_only=True,
+                )
             return None
         return ThemeHeading(
             stage=None,
@@ -223,7 +240,7 @@ def parse_spell_card_owners(wikitext: str) -> list[str]:
             value = _WIKI_LINK_RE.sub(r"\1", value)
             value = value.strip().strip("\"'")
             if value:
-                owners.append(value)
+                owners.extend(part.strip() for part in re.split(r"\s+&\s+", value) if part.strip())
                 break
     return owners
 
@@ -278,10 +295,22 @@ def parse_music_rooms(wikitext: str) -> dict[str, str]:
             continue
         found_music_room = True
         if not template.has("category") or not template.has("title"):
-            raise ValueError("MusicRoom is missing category or title")
+            label = next(
+                (
+                    str(template.get(key).value).strip()
+                    for key in ("title", "category")
+                    if template.has(key)
+                ),
+                "(unnamed)",
+            )
+            logger.warning(
+                "TOUHOUWIKI: skipping MusicRoom entry %r: missing category or title", label
+            )
+            continue
         category = str(template.get("category").value).strip()
         if not category or not clean_wiki_text(str(template.get("title").value)):
-            raise ValueError("MusicRoom has an empty category or title")
+            logger.warning("TOUHOUWIKI: skipping MusicRoom entry: empty category or title")
+            continue
         # Multiple unused tracks can share this category. Their intended roles
         # in comments are not evidence of a stage or character in the game.
         if re.match(r"^unused\b", clean_wiki_text(category), re.IGNORECASE):
@@ -308,8 +337,8 @@ def spell_card_pages(wikitext: str, game_slug: str) -> dict[tuple[int, bool], li
         match = re.fullmatch(r"Stage (\d+)[A-Za-z]?", suffix, re.IGNORECASE)
         if match:
             key = (int(match.group(1)), False)
-        elif suffix.lower() in {"extra", "phantasm"}:
-            key = (7, suffix.lower() == "phantasm")
+        elif suffix.lower() in {"extra", "extra stage", "phantasm", "phantasm stage"}:
+            key = (7, suffix.lower().startswith("phantasm"))
         else:
             continue  # Last Word is practice-only, not a numbered stage.
         bucket = pages.setdefault(key, [])

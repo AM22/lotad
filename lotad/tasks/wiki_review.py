@@ -158,7 +158,9 @@ def resolve_missing_theme(conn: Connection, task_id: int, original_song_id: int)
     if original is None or original["work_id"] != data.get("work_id"):
         raise ValueError("Select an original from the task's work")
     stage, is_boss = data.get("stage"), data.get("is_boss")
-    if data.get("metadata_needs_review") is True and stage is None:
+    if (
+        data.get("metadata_needs_review") is True or data.get("character_only") is True
+    ) and stage is None:
         # The wizard previews keeping classification for special source categories.
         data["resolution_preserved_metadata"] = True
     else:

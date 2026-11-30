@@ -445,13 +445,16 @@ async def _enrich_one_game(
 
         with engine.connect() as conn:
             original_song_id = find_reviewed_original_song(work_id, japanese_title, conn)
-        if original_song_id is not None and (parsed is None or parsed.stage is None):
+        needs_metadata_review = parsed is None or (
+            parsed.stage is None and not parsed.character_only
+        )
+        if original_song_id is not None and needs_metadata_review:
             # Review explicitly accepted existing metadata for this special theme.
             stats["themes_matched"] += 1
             continue
         if original_song_id is None:
             original_song_id = match_original_song(candidates, japanese_title)
-        if original_song_id is None or parsed is None or parsed.stage is None:
+        if original_song_id is None or parsed is None or needs_metadata_review:
             stats["themes_unmatched"] += 1
             console.print(
                 f"  [red]?[/red] {heading_line!r} — theme or stage metadata needs review: "
@@ -471,7 +474,9 @@ async def _enrich_one_game(
                         "wiki_character_name": parsed.character_name if parsed else None,
                         "wiki_character_names": list(parsed.character_names) if parsed else [],
                         "wiki_page": f"{game.wiki_slug}/Music",
-                        "metadata_needs_review": parsed is None or parsed.stage is None,
+                        "metadata_needs_review": parsed is None
+                        or (parsed.stage is None and not parsed.character_only),
+                        "character_only": parsed.character_only if parsed else False,
                         "is_phantasm": parsed.is_phantasm if parsed else False,
                         "source": "touhouwiki_enrich",
                     },
@@ -488,16 +493,24 @@ async def _enrich_one_game(
             midboss_str = " (midboss)" if parsed.is_midboss else ""
             console.print(
                 f"  [green]match[/green] {japanese_title!r} → "
-                f"stage={parsed.stage} is_boss={parsed.is_boss}{char_str}{midboss_str}"
+                f"{
+                    (
+                        'keep stage/boss metadata'
+                        if parsed.character_only
+                        else f'stage={parsed.stage} is_boss={parsed.is_boss}'
+                    )
+                }{char_str}{midboss_str}"
             )
         with engine.connect() if dry_run else engine.begin() as conn:
-            stage_changed, is_boss_changed = update_original_song_stage_boss(
-                original_song_id, parsed.stage, parsed.is_boss, conn, dry_run=dry_run
-            )
-            if stage_changed:
-                stats["stage_updates"] += 1
-            if is_boss_changed:
-                stats["is_boss_updates"] += 1
+            if not parsed.character_only:
+                assert parsed.stage is not None
+                stage_changed, is_boss_changed = update_original_song_stage_boss(
+                    original_song_id, parsed.stage, parsed.is_boss, conn, dry_run=dry_run
+                )
+                if stage_changed:
+                    stats["stage_updates"] += 1
+                if is_boss_changed:
+                    stats["is_boss_updates"] += 1
 
             for character_name in parsed.character_names or (
                 (parsed.character_name,) if parsed.character_name else ()
@@ -525,8 +538,14 @@ async def _enrich_one_game(
 
         # Spell-card-derived stage-theme characters — only for non-boss
         # stage themes on games with the spell-card system.
-        is_stage_theme = 1 <= parsed.stage <= 7 and not parsed.is_boss and not parsed.is_midboss
+        is_stage_theme = (
+            parsed.stage is not None
+            and 1 <= parsed.stage <= 7
+            and not parsed.is_boss
+            and not parsed.is_midboss
+        )
         if is_stage_theme and game.has_spell_cards and not no_spell_cards:
+            assert parsed.stage is not None
             await _link_spell_card_owners(
                 client=client,
                 game=game,
