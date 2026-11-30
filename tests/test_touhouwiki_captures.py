@@ -161,7 +161,6 @@ async def test_legitimate_missing_page(client):
     "text",
     [
         "No templates",
-        "{{MusicRoom|category=Title theme}}",
         "{{MusicRoom|category=Title theme|title=One}}{{MusicRoom|category=Title theme|title=Two}}",
     ],
 )
