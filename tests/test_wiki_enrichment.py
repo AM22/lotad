@@ -60,3 +60,30 @@ def test_create_task_dry_run_honors_dedup_without_writes(create, data, existing)
     conn.execute.return_value.first.return_value = existing
     assert create(title="Review", data=data, conn=conn, dry_run=True) == (existing is None)
     assert all(call.args[0].is_select for call in conn.execute.call_args_list)
+
+
+@pytest.mark.parametrize(
+    "wiki_name,expected",
+    [
+        ("Mai (PC-98)", 737),
+        ("Mai Teireida", 435),
+        ("Eiki Shiki, Yamaxanadu", 172),
+        ("Chimi Houjuu", 794),
+        ("Izayoi Sakuya", 7),
+        ("Mai (unknown)", None),
+    ],
+)
+def test_verified_wiki_character_aliases(wiki_name, expected):
+    from lotad.ingestion.wiki_enrichment import match_character_by_name
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = [
+        SimpleNamespace(id=435, name_romanized="Mai Teireida", other_names=None),
+        SimpleNamespace(id=737, name_romanized="Mai", other_names=["舞"]),
+        SimpleNamespace(
+            id=172, name_romanized="Shikieiki Yamaxanadu", other_names=["Eiki Shiki", "Yamaxanadu"]
+        ),
+        SimpleNamespace(id=794, name_romanized="Chimi Houju", other_names=None),
+        SimpleNamespace(id=7, name_romanized="Sakuya Izayoi", other_names=None),
+    ]
+    assert match_character_by_name(wiki_name, conn) == expected

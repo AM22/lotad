@@ -20,14 +20,14 @@ from lotad.ingestion.wiki_game_slugs import GAMES, GAMES_BY_SHORT_NAME
 ROOT = Path(__file__).parent / "fixtures" / "touhouwiki" / "audit"
 COUNTS = dict(
     SoEW=15,
-    PoDD=21,
-    LLS=22,
-    MS=23,
+    PoDD=19,
+    LLS=21,
+    MS=22,
     EoSD=18,
     PCB=20,
     IN=21,
     PoFV=19,
-    MoF=18,
+    MoF=17,
     SA=17,
     UFO=17,
     TD=17,
@@ -35,10 +35,10 @@ COUNTS = dict(
     LoLK=17,
     HSiFS=17,
     WBaWC=17,
-    UM=18,
+    UM=17,
     UDoALG=22,
-    FW=19,
-    SG=20,
+    FW=18,
+    SG=19,
     KG=10,
 )
 
@@ -135,5 +135,74 @@ async def test_character_only_enrichment_links_characters_without_changing_class
     update.assert_not_called()
     appearance.assert_not_called()
     client.get_spell_card_owners.assert_not_called()
+    if dry_run:
+        engine.begin.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "category",
+    [
+        "Score theme",
+        "Score Theme",
+        "Name registration",
+        "Name Register Theme",
+        "Game Over",
+    ],
+)
+def test_utility_categories_are_skipped_but_endings_and_staff_roll_are_kept(category):
+    source = (
+        f"{{{{MusicRoom|category={category}|title=Utility}}}}"
+        "{{MusicRoom|category=Ending theme|title=Ending}}"
+        "{{MusicRoom|category=Staff Roll theme|title=Credits}}"
+    )
+    themes = parse_music_rooms(source)
+    assert set(themes) == {"Ending theme", "Staff Roll theme"}
+    assert {parse_section_heading(c, final_stage_number=6).stage for c in themes} == {8, 9}
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Stage 4 Boss - [[Known]] and [[Unknown]]'s theme",
+        "[[Known]] and [[Unknown]]'s theme",
+    ],
+)
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_unresolved_heading_characters_get_a_review_task(monkeypatch, heading, dry_run):
+    engine = MagicMock()
+    result = engine.connect.return_value.__enter__.return_value.execute.return_value
+    result.first.return_value = None
+    result.mappings.return_value.first.return_value = None
+    client = MagicMock()
+    client.get_song_listing = AsyncMock(return_value={heading: "'''Test theme'''"})
+    monkeypatch.setattr(cli, "get_work_by_short_name", lambda *args: 1)
+    monkeypatch.setattr(
+        cli, "list_originals_for_work", lambda *args: [SimpleNamespace(id=10, name="Test theme")]
+    )
+    monkeypatch.setattr(
+        cli, "match_character_by_name", lambda name, conn: 1 if name == "Known" else None
+    )
+    monkeypatch.setattr(
+        cli, "update_original_song_stage_boss", MagicMock(return_value=(False, False))
+    )
+    monkeypatch.setattr(cli, "upsert_character_work", MagicMock())
+    link = MagicMock(return_value="inserted")
+    task = MagicMock(return_value=True)
+    monkeypatch.setattr(cli, "link_character_to_original", link)
+    monkeypatch.setattr(cli, "create_review_character_mapping_task", task)
+    stats = await cli._enrich_one_game(
+        client=client,
+        game=GAMES_BY_SHORT_NAME["PoFV"],
+        engine=engine,
+        dry_run=dry_run,
+        no_spell_cards=True,
+    )
+    assert (
+        stats["char_links_high"] == stats["char_unresolved"] == stats["tasks_review_character"] == 1
+    )
+    assert task.call_args.kwargs["data"]["unresolved_character_names"] == ["Unknown"]
+    assert task.call_args.kwargs["data"]["wiki_character_names"] == ["Known", "Unknown"]
+    assert task.call_args.kwargs["dry_run"] is dry_run
+    link.assert_called_once()
     if dry_run:
         engine.begin.assert_not_called()

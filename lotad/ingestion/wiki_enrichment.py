@@ -51,6 +51,14 @@ _CONFIDENCE_RANK: dict[str, int] = {
 # in mappers.py — theme names are short, so noisier comparisons aren't safe.
 _TITLE_SIMILARITY_THRESHOLD = 0.85
 
+# Verified wiki spellings -> catalog names/aliases. Keep this explicit: stripping
+# qualifiers or doing broad fuzzy matching could conflate distinct characters.
+_WIKI_CHARACTER_ALIASES = {
+    "mai (pc-98)": "Mai",
+    "eiki shiki, yamaxanadu": "Eiki Shiki",
+    "chimi houjuu": "Chimi Houju",
+}
+
 
 def has_reviewed_character_mapping(original_song_id: int, conn: Connection) -> bool:
     """Return whether a human confirmed this original's character set."""
@@ -163,6 +171,7 @@ def match_character_by_name(name: str, conn: Connection) -> int | None:
        ``Izayoi Sakuya``).
     """
     target = name.strip()
+    target = _WIKI_CHARACTER_ALIASES.get(target.casefold(), target)
     if not target:
         return None
 
