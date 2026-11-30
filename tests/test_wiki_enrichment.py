@@ -68,17 +68,29 @@ def test_create_task_dry_run_honors_dedup_without_writes(create, data, existing)
         ("Mai (unknown)", None),
     ],
 )
-def test_verified_wiki_character_aliases(wiki_name, expected):
+def test_character_matching_uses_catalog_aliases(wiki_name, expected):
     from lotad.ingestion.wiki_enrichment import match_character_by_name
 
     conn = MagicMock()
     conn.execute.return_value.fetchall.return_value = [
         SimpleNamespace(id=435, name_romanized="Mai Teireida", other_names=None),
-        SimpleNamespace(id=737, name_romanized="Mai", other_names=["舞"]),
+        SimpleNamespace(id=737, name_romanized="Mai", other_names=["舞", "Mai (PC-98)"]),
         SimpleNamespace(
-            id=172, name_romanized="Shikieiki Yamaxanadu", other_names=["Eiki Shiki", "Yamaxanadu"]
+            id=172,
+            name_romanized="Shikieiki Yamaxanadu",
+            other_names=["Eiki Shiki", "Yamaxanadu", "Eiki Shiki, Yamaxanadu"],
         ),
-        SimpleNamespace(id=794, name_romanized="Chimi Houju", other_names=None),
+        SimpleNamespace(id=794, name_romanized="Chimi Houju", other_names=["Chimi Houjuu"]),
         SimpleNamespace(id=7, name_romanized="Sakuya Izayoi", other_names=None),
     ]
     assert match_character_by_name(wiki_name, conn) == expected
+
+
+def test_wiki_name_requires_a_catalog_alias():
+    from lotad.ingestion.wiki_enrichment import match_character_by_name
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = [
+        SimpleNamespace(id=737, name_romanized="Mai", other_names=["舞"]),
+    ]
+    assert match_character_by_name("Mai (PC-98)", conn) is None

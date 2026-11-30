@@ -51,14 +51,6 @@ _CONFIDENCE_RANK: dict[str, int] = {
 # in mappers.py — theme names are short, so noisier comparisons aren't safe.
 _TITLE_SIMILARITY_THRESHOLD = 0.85
 
-# Verified wiki spellings -> catalog names/aliases. Keep this explicit: stripping
-# qualifiers or doing broad fuzzy matching could conflate distinct characters.
-_WIKI_CHARACTER_ALIASES = {
-    "mai (pc-98)": "Mai",
-    "eiki shiki, yamaxanadu": "Eiki Shiki",
-    "chimi houjuu": "Chimi Houju",
-}
-
 
 def get_work_by_short_name(short_name: str, conn: Connection) -> int | None:
     row = conn.execute(sa.select(works.c.id).where(works.c.short_name == short_name)).one_or_none()
@@ -129,7 +121,6 @@ def match_character_by_name(name: str, conn: Connection) -> int | None:
        ``Izayoi Sakuya``).
     """
     target = name.strip()
-    target = _WIKI_CHARACTER_ALIASES.get(target.casefold(), target)
     if not target:
         return None
 
