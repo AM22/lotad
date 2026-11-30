@@ -271,7 +271,21 @@ def _print_summary(stats: dict[str, int], *, dry_run: bool) -> None:
         "Faster and avoids any MEDIUM-confidence character links."
     ),
 )
-def enrich(dry_run: bool, only_game: str | None, no_spell_cards: bool) -> None:
+@click.option("--browser", is_flag=True, help="Fetch wiki pages in a visible browser session.")
+@click.option(
+    "--browser-challenge-timeout",
+    type=click.FloatRange(min=1),
+    default=120,
+    show_default=True,
+    help="Seconds to wait for you to complete a browser challenge.",
+)
+def enrich(
+    dry_run: bool,
+    only_game: str | None,
+    no_spell_cards: bool,
+    browser: bool,
+    browser_challenge_timeout: float,
+) -> None:
     """Backfill stage / is_boss / characters on original_songs from Touhou Wiki.
 
     Walks ``<game>/Music`` headings (and per-stage spell-card pages)
@@ -290,10 +304,30 @@ def enrich(dry_run: bool, only_game: str | None, no_spell_cards: bool) -> None:
     task so the user can confirm/correct (e.g. add midbosses without spell
     cards like Lily White / Daiyousei).
     """
-    asyncio.run(_run_enrich(dry_run=dry_run, only_game=only_game, no_spell_cards=no_spell_cards))
+    from lotad.ingestion.wiki_browser import WikiBrowserError
+
+    try:
+        asyncio.run(
+            _run_enrich(
+                dry_run=dry_run,
+                only_game=only_game,
+                no_spell_cards=no_spell_cards,
+                browser=browser,
+                browser_challenge_timeout=browser_challenge_timeout,
+            )
+        )
+    except WikiBrowserError as exc:
+        raise click.ClickException(str(exc)) from None
 
 
-async def _run_enrich(*, dry_run: bool, only_game: str | None, no_spell_cards: bool) -> None:
+async def _run_enrich(
+    *,
+    dry_run: bool,
+    only_game: str | None,
+    no_spell_cards: bool,
+    browser: bool = False,
+    browser_challenge_timeout: float = 120,
+) -> None:
     settings = get_settings()
     engine = get_engine()
 
@@ -321,7 +355,11 @@ async def _run_enrich(*, dry_run: bool, only_game: str | None, no_spell_cards: b
         "games_skipped_no_page": 0,
     }
 
-    async with TouhouWikiClient.from_settings(settings) as client:
+    async with TouhouWikiClient.from_settings(
+        settings,
+        transport="browser" if browser else "http",
+        browser_challenge_timeout=browser_challenge_timeout,
+    ) as client:
         for game in games:
             console.rule(f"[bold cyan]{game.works_short_name}[/bold cyan]  ({game.wiki_slug})")
             game_stats = await _enrich_one_game(

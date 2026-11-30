@@ -13,14 +13,15 @@ Two endpoints are exposed:
   returns the unique set of card owners (used to assign candidate characters
   to non-boss stage themes).
 
-The wiki cache is long-lived (content rarely changes) and the HTTP client's
-disk cache lives at ``.cache/http/wiki`` so an enrich re-run is almost free.
+The HTTP transport uses an RFC-aware disk cache at ``.cache/http/wiki``.
+The optional visible browser transport caches successful responses only for
+the current run and uses an isolated temporary browser profile.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
 
@@ -51,7 +52,11 @@ class TouhouWikiClient:
         settings: Settings,
         *,
         cache_dir: str = ".cache/http/wiki",
+        transport: Literal["http", "browser"] = "http",
+        browser_challenge_timeout: float = 120,
     ) -> None:
+        self._transport = transport
+        self._browser_challenge_timeout = browser_challenge_timeout
         self._settings = settings
         self._cache_dir = cache_dir
         self._circuit_breaker = CircuitBreaker(settings.touhoudb_circuit_breaker_threshold)
@@ -63,12 +68,20 @@ class TouhouWikiClient:
         return cls(settings, **kwargs)
 
     async def __aenter__(self) -> TouhouWikiClient:
-        self._http = build_async_client(
-            base_url=_WIKI_API_BASE,
-            timeout=self._settings.touhoudb_request_timeout,
-            cache_dir=self._cache_dir,
-            http2=True,
-        )
+        if self._transport == "browser":
+            from lotad.ingestion.wiki_browser import WikiBrowserTransport
+
+            self._http = WikiBrowserTransport(
+                timeout=self._settings.touhoudb_request_timeout,
+                challenge_timeout=self._browser_challenge_timeout,
+            )
+        else:
+            self._http = build_async_client(
+                base_url=_WIKI_API_BASE,
+                timeout=self._settings.touhoudb_request_timeout,
+                cache_dir=self._cache_dir,
+                http2=True,
+            )
         await self._http.__aenter__()
         return self
 

@@ -234,3 +234,9 @@ async def test_wiki_client_enables_http2(client, monkeypatch):
     monkeypatch.setattr(module, "build_async_client", factory)
     async with client:
         assert factory.call_args.kwargs["http2"] is True
+
+
+def test_live_eosd_nested_owner_templates():
+    owners = parse_spell_card_owners(capture("eosd_stage2")["parse"]["wikitext"])
+    assert len(owners) == 15
+    assert set(owners) == {"Cirno"}
