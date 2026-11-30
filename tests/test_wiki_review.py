@@ -386,3 +386,26 @@ async def test_versus_manual_match_preserves_classification_and_reuses_character
         assert wiki_review.list_original_characters(conn, 20)[0]["id"] == 3
         original = wiki_review.get_original(conn, 20)
         assert original["stage"] == 5 and original["is_boss"] is True
+
+
+async def test_reviewed_character_set_does_not_reopen_for_unresolved_heading(engine):
+    with engine.begin() as conn:
+        wiki_review.resolve_character_mapping(conn, 1, [1])
+    client = MagicMock()
+    client.get_song_listing = AsyncMock(
+        return_value={
+            "[[Unknown group]]'s theme": "'''Lunate Elf'''",
+        }
+    )
+    stats = await originals_cli._enrich_one_game(
+        client=client,
+        game=GAMES_BY_SHORT_NAME["EoSD"],
+        engine=engine,
+        dry_run=False,
+        no_spell_cards=True,
+    )
+    assert stats["char_unresolved"] == 1
+    assert stats["tasks_review_character"] == 0
+    with engine.connect() as conn:
+        assert [r["id"] for r in wiki_review.list_original_characters(conn, 10)] == [1]
+        assert conn.execute(sa.select(sa.func.count()).select_from(models.tasks)).scalar_one() == 2

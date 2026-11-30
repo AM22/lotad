@@ -24,6 +24,10 @@ def _show_source(data: dict[str, Any]) -> None:
         )
     elif data.get("wiki_character_name"):
         console.print(f"Heading character: {data['wiki_character_name']}", markup=False)
+    if data.get("unresolved_character_names"):
+        console.print(
+            f"Unmatched wiki names: {', '.join(data['unresolved_character_names'])}", markup=False
+        )
     if data.get("spell_card_page_missing"):
         console.print(
             "[yellow]Spell-card page was missing or route sources were incomplete; "

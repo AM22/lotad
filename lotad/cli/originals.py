@@ -538,7 +538,7 @@ async def _enrich_one_game(
                     elif parsed.is_midboss and not dry_run:
                         upsert_character_work(character_id, work_id, AppearanceType.MIDBOSS, conn)
 
-            if unresolved_names:
+            if unresolved_names and not has_reviewed_character_mapping(original_song_id, conn):
                 inserted = create_review_character_mapping_task(
                     title=(
                         f"Resolve wiki characters for {japanese_title!r} ({game.works_short_name})"
