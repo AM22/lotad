@@ -395,7 +395,7 @@ async def _enrich_one_game(
     # Per-stage cache so we only fetch each spell-card page at most once,
     # even if multiple non-boss themes share the same stage (rare, but
     # cheap insurance).
-    spell_card_owners_cache: dict[int, list[str] | None] = {}
+    spell_card_owners_cache: dict[tuple[int, bool], list[str] | None] = {}
 
     for heading_line, body in sections.items():
         parsed = parse_section_heading(heading_line, final_stage_number=game.final_stage_number)
@@ -427,6 +427,7 @@ async def _enrich_one_game(
                         "stage": parsed.stage,
                         "is_boss": parsed.is_boss,
                         "wiki_character_name": parsed.character_name,
+                        "is_phantasm": parsed.is_phantasm,
                         "source": "touhouwiki_enrich",
                     },
                     conn=conn,
@@ -487,6 +488,7 @@ async def _enrich_one_game(
                 original_song_id=original_song_id,
                 work_id=work_id,
                 stage=parsed.stage,
+                is_phantasm=parsed.is_phantasm,
                 heading_line=heading_line,
                 japanese_title=japanese_title,
                 cache=spell_card_owners_cache,
@@ -515,9 +517,10 @@ async def _link_spell_card_owners(
     stage: int,
     heading_line: str,
     japanese_title: str,
-    cache: dict[int, list[str] | None],
+    cache: dict[tuple[int, bool], list[str] | None],
     stats: dict[str, int],
     dry_run: bool,
+    is_phantasm: bool = False,
 ) -> None:
     """Fetch spell-card owners for a stage and link them at MEDIUM confidence.
 
@@ -529,13 +532,17 @@ async def _link_spell_card_owners(
         if has_reviewed_character_mapping(original_song_id, conn):
             console.print(f"  [dim]keeping reviewed characters[/dim] {japanese_title!r}")
             return
-    if stage not in cache:
-        cache[stage] = await client.get_spell_card_owners(game.wiki_slug, stage)
-    owner_names = cache[stage]
+    cache_key = (stage, is_phantasm)
+    stage_label = "Phantasm" if is_phantasm else "Extra" if stage == 7 else f"stage {stage}"
+    if cache_key not in cache:
+        cache[cache_key] = await client.get_spell_card_owners(
+            game.wiki_slug, stage, is_phantasm=is_phantasm
+        )
+    owner_names = cache[cache_key]
     page_missing = owner_names is None
     if page_missing:
         console.print(
-            f"  [yellow]stage {stage}[/yellow] {japanese_title!r} — "
+            f"  [yellow]{stage_label}[/yellow] {japanese_title!r} — "
             "spell-card page not found; manual character review required"
         )
 
@@ -562,7 +569,7 @@ async def _link_spell_card_owners(
 
         inserted = create_review_character_mapping_task(
             title=(
-                f"Review characters for {japanese_title!r} ({game.works_short_name} stage {stage})"
+                f"Review characters for {japanese_title!r} ({game.works_short_name} {stage_label})"
             ),
             data={
                 "original_song_id": original_song_id,
@@ -572,6 +579,7 @@ async def _link_spell_card_owners(
                 "wiki_heading": heading_line,
                 "japanese_title": japanese_title,
                 "stage": stage,
+                "is_phantasm": is_phantasm,
                 "spell_card_owners": unique_owners,
                 "spell_card_page_missing": page_missing,
                 "note": (
@@ -587,7 +595,7 @@ async def _link_spell_card_owners(
         if inserted:
             stats["tasks_review_character"] += 1
     if dry_run:
-        console.print(f"  [dim]stage {stage}[/dim] {japanese_title!r} → owners={unique_owners!r}")
+        console.print(f"  [dim]{stage_label}[/dim] {japanese_title!r} → owners={unique_owners!r}")
 
 
 def _print_enrich_summary(stats: dict[str, int], *, dry_run: bool) -> None:

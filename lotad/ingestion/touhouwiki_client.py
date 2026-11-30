@@ -31,7 +31,7 @@ from lotad.ingestion.http_client import (
     build_async_client,
     is_retryable,
 )
-from lotad.ingestion.touhouwiki_parser import split_sections_by_heading
+from lotad.ingestion.touhouwiki_parser import parse_spell_card_owners, split_sections_by_heading
 
 logger = logging.getLogger(__name__)
 
@@ -150,31 +150,28 @@ class TouhouWikiClient:
             return None
         return split_sections_by_heading(wikitext)
 
-    async def get_spell_card_owners(self, game_slug: str, stage: int) -> list[str] | None:
+    async def get_spell_card_owners(
+        self, game_slug: str, stage: int, *, is_phantasm: bool = False
+    ) -> list[str] | None:
         """Fetch ``<game>/Spell_Cards/<Stage>`` and return owner names in order.
 
         ``stage`` is the integer stage number from the heading parse:
-        1–6 → ``Stage_<N>``; 7 → ``Extra``.  Phantasm pages are tried as
-        a fallback when the caller knows the game has one.
+        1–6 → ``Stage_<N>``; 7 → ``Extra`` or ``Phantasm`` according to
+        the heading. A missing page must not borrow another stage's owners.
 
-        Returns ``None`` if no page was found at any of the candidate URLs;
+        Returns ``None`` if the requested page was not found;
         an empty list means the page exists but contains no spell cards.
         """
-        from lotad.ingestion.touhouwiki_parser import parse_spell_card_owners
-
-        candidates: list[str] = []
-        if 1 <= stage <= 6:
-            candidates.append(f"{game_slug}/Spell_Cards/Stage_{stage}")
+        if is_phantasm:
+            if stage != 7:
+                raise ValueError("Phantasm must use database stage 7")
+            stage_page = "Phantasm"
+        elif 1 <= stage <= 6:
+            stage_page = f"Stage_{stage}"
         elif stage == 7:
-            # Extra is by far the more common Stage-7 variant; Phantasm only
-            # exists for PCB.  Both are tried; the first match wins.
-            candidates.append(f"{game_slug}/Spell_Cards/Extra")
-            candidates.append(f"{game_slug}/Spell_Cards/Phantasm")
+            stage_page = "Extra"
         else:
             return None
 
-        for page in candidates:
-            wikitext = await self._fetch_wikitext(page)
-            if wikitext is not None:
-                return parse_spell_card_owners(wikitext)
-        return None
+        wikitext = await self._fetch_wikitext(f"{game_slug}/Spell_Cards/{stage_page}")
+        return parse_spell_card_owners(wikitext) if wikitext is not None else None

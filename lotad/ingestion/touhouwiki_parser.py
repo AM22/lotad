@@ -35,6 +35,7 @@ class ThemeHeading:
     is_boss: bool
     character_name: str | None
     is_midboss: bool = False
+    is_phantasm: bool = False
 
 
 # Strips a trailing ``- X's theme`` (or `` - X theme``) from a heading.  Owner
@@ -106,7 +107,7 @@ def parse_section_heading(line: str, *, final_stage_number: int) -> ThemeHeading
         if rest.startswith("stage"):
             rest = rest[len("stage") :].strip()
     elif prefix_lower.startswith("phantasm"):
-        # PCB-only; treated as a second extra (stage 7), matching TouhouDB.
+        # Share the database encoding with Extra, but preserve the source identity.
         stage = 7
         rest = prefix_lower[len("phantasm") :].strip()
     else:
@@ -120,6 +121,7 @@ def parse_section_heading(line: str, *, final_stage_number: int) -> ThemeHeading
         is_boss=is_boss,
         character_name=character,
         is_midboss=is_midboss,
+        is_phantasm=prefix_lower.startswith("phantasm"),
     )
 
 
