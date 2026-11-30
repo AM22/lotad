@@ -50,14 +50,21 @@ def test_parse_section_heading_preserves_stage_seven_source(heading, is_phantasm
 async def test_get_spell_card_owners_uses_only_requested_source(
     client, stage, is_phantasm, page, missing
 ):
+    root = "Perfect Cherry Blossom/Spell Cards"
     client._fetch_wikitext = AsyncMock(
-        return_value=None if missing else "{{Spell Card|owner=Owner}}"
+        side_effect={
+            "Perfect_Cherry_Blossom/Spell Cards": f"[[/{page}]]",
+            f"{root}/{page.replace('_', ' ')}": None if missing else "{{Spell Card|owner=Owner}}",
+        }.__getitem__
     )
     result = await client.get_spell_card_owners(
         "Perfect_Cherry_Blossom", stage, is_phantasm=is_phantasm
     )
     assert result == (None if missing else ["Owner"])
-    client._fetch_wikitext.assert_awaited_once_with(f"Perfect_Cherry_Blossom/Spell_Cards/{page}")
+    assert client._fetch_wikitext.await_args_list == [
+        call("Perfect_Cherry_Blossom/Spell Cards"),
+        call(f"{root}/{page.replace('_', ' ')}"),
+    ]
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -76,8 +83,9 @@ async def test_enrich_one_game_keeps_extra_and_phantasm_owners_separate(
         return_value=dict(reversed(sections) if reverse else sections)
     )
     sources = {
-        "Perfect_Cherry_Blossom/Spell_Cards/Extra": "{{Spell Card|owner=Ran Yakumo}}",
-        "Perfect_Cherry_Blossom/Spell_Cards/Phantasm": (
+        "Perfect_Cherry_Blossom/Spell Cards": "[[/Extra]] [[/Phantasm]]",
+        "Perfect Cherry Blossom/Spell Cards/Extra": "{{Spell Card|owner=Ran Yakumo}}",
+        "Perfect Cherry Blossom/Spell Cards/Phantasm": (
             None if missing_phantasm else "{{Spell Card|owner=Yukari Yakumo}}"
         ),
     }
@@ -114,7 +122,7 @@ async def test_enrich_one_game_keeps_extra_and_phantasm_owners_separate(
         no_spell_cards=False,
     )
     client._fetch_wikitext.assert_has_awaits([call(page) for page in sources], any_order=True)
-    assert client._fetch_wikitext.await_count == 2
+    assert client._fetch_wikitext.await_count == 3
     assert all(c.args[1] == 7 for c in update.call_args_list)
     assert {(c.args[0], c.args[1]) for c in link.call_args_list} == (
         {(10, 1)} if missing_phantasm else {(10, 1), (20, 2)}

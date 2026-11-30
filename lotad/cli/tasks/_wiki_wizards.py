@@ -16,13 +16,19 @@ def _show_source(data: dict[str, Any]) -> None:
     console.print(f"Wiki theme: {data.get('japanese_title', '?')}", markup=False)
     console.print(f"Heading: {data.get('wiki_heading', '?')}", markup=False)
     if data.get("wiki_slug"):
+        page = data.get("wiki_page", f"{data['wiki_slug']}/Music")
+        console.print(f"https://en.touhouwiki.net/wiki/{page}", markup=False)
+    if data.get("wiki_character_names"):
         console.print(
-            f"https://en.touhouwiki.net/wiki/List_by_Song/{data['wiki_slug']}", markup=False
+            f"Heading characters: {', '.join(data['wiki_character_names'])}", markup=False
         )
-    if data.get("wiki_character_name"):
+    elif data.get("wiki_character_name"):
         console.print(f"Heading character: {data['wiki_character_name']}", markup=False)
     if data.get("spell_card_page_missing"):
-        console.print("[yellow]Spell-card page was missing; no owners were available.[/yellow]")
+        console.print(
+            "[yellow]Spell-card page was missing or route sources were incomplete; "
+            "no owners were applied.[/yellow]"
+        )
     elif "spell_card_owners" in data:
         console.print(
             f"Spell-card owners: {', '.join(data['spell_card_owners']) or '(none)'}", markup=False
@@ -149,9 +155,15 @@ def _resolve_wiki_missing_theme(task_id: int, ctx: dict[str, Any]) -> None:
         "Local original song ID", type=click.Choice([str(row["id"]) for row in originals])
     )
     original = next(row for row in originals if row["id"] == int(selected))
+    if data.get("metadata_needs_review") is True and data.get("stage") is None:
+        metadata_preview = (
+            "Source stage classification is unavailable; keep existing "
+            f"stage={original['stage']} and is_boss={original['is_boss']}."
+        )
+    else:
+        metadata_preview = f"Set stage={data.get('stage')} and is_boss={data.get('is_boss')}."
     console.print(
-        f"Match to {original['name']!r}; set stage={data.get('stage')} "
-        f"and is_boss={data.get('is_boss')}. "
+        f"Match to {original['name']!r}. {metadata_preview} "
         "Character review will be queued unless already confirmed.",
         markup=False,
     )

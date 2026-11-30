@@ -274,7 +274,7 @@ def _print_summary(stats: dict[str, int], *, dry_run: bool) -> None:
 def enrich(dry_run: bool, only_game: str | None, no_spell_cards: bool) -> None:
     """Backfill stage / is_boss / characters on original_songs from Touhou Wiki.
 
-    Walks ``List_by_Song/<game>`` headings (and per-stage spell-card pages)
+    Walks ``<game>/Music`` headings (and per-stage spell-card pages)
     to fill in fields TouhouDB does not provide:
 
     \b
@@ -399,9 +399,6 @@ async def _enrich_one_game(
 
     for heading_line, body in sections.items():
         parsed = parse_section_heading(heading_line, final_stage_number=game.final_stage_number)
-        if parsed is None:
-            continue
-
         japanese_title = extract_japanese_title(body)
         if japanese_title is None:
             # No bold name under the heading — usually a placeholder section
@@ -410,24 +407,34 @@ async def _enrich_one_game(
 
         with engine.connect() as conn:
             original_song_id = find_reviewed_original_song(work_id, japanese_title, conn)
+        if original_song_id is not None and (parsed is None or parsed.stage is None):
+            # Review explicitly accepted existing metadata for this special theme.
+            stats["themes_matched"] += 1
+            continue
         if original_song_id is None:
             original_song_id = match_original_song(candidates, japanese_title)
-        if original_song_id is None:
+        if original_song_id is None or parsed is None or parsed.stage is None:
             stats["themes_unmatched"] += 1
-            console.print(f"  [red]?[/red] {heading_line!r} — no match for {japanese_title!r}")
+            console.print(
+                f"  [red]?[/red] {heading_line!r} — theme or stage metadata needs review: "
+                f"{japanese_title!r}"
+            )
             with engine.connect() if dry_run else engine.begin() as conn:
                 if create_fill_missing_info_task(
-                    title=(f"Wiki theme not in DB: {japanese_title!r} ({game.works_short_name})"),
+                    title=(f"Review wiki theme: {japanese_title!r} ({game.works_short_name})"),
                     data={
                         "work_id": work_id,
                         "work_short_name": game.works_short_name,
                         "wiki_slug": game.wiki_slug,
                         "wiki_heading": heading_line,
                         "japanese_title": japanese_title,
-                        "stage": parsed.stage,
-                        "is_boss": parsed.is_boss,
-                        "wiki_character_name": parsed.character_name,
-                        "is_phantasm": parsed.is_phantasm,
+                        "stage": parsed.stage if parsed else None,
+                        "is_boss": parsed.is_boss if parsed else None,
+                        "wiki_character_name": parsed.character_name if parsed else None,
+                        "wiki_character_names": list(parsed.character_names) if parsed else [],
+                        "wiki_page": f"{game.wiki_slug}/Music",
+                        "metadata_needs_review": parsed is None or parsed.stage is None,
+                        "is_phantasm": parsed.is_phantasm if parsed else False,
                         "source": "touhouwiki_enrich",
                     },
                     conn=conn,
@@ -454,13 +461,14 @@ async def _enrich_one_game(
             if is_boss_changed:
                 stats["is_boss_updates"] += 1
 
-            if parsed.character_name:
-                character_id = match_character_by_name(parsed.character_name, conn)
+            for character_name in parsed.character_names or (
+                (parsed.character_name,) if parsed.character_name else ()
+            ):
+                character_id = match_character_by_name(character_name, conn)
                 if character_id is None:
                     stats["char_unresolved"] += 1
                     console.print(
-                        f"  [red]?[/red] character not in DB: "
-                        f"{parsed.character_name!r} ({heading_line})"
+                        f"  [red]?[/red] character not in DB: {character_name!r} ({heading_line})"
                     )
                 else:
                     outcome = link_character_to_original(

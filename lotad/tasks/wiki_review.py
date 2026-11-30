@@ -158,11 +158,15 @@ def resolve_missing_theme(conn: Connection, task_id: int, original_song_id: int)
     if original is None or original["work_id"] != data.get("work_id"):
         raise ValueError("Select an original from the task's work")
     stage, is_boss = data.get("stage"), data.get("is_boss")
-    if type(stage) is not int or not 0 <= stage <= 9 or not isinstance(is_boss, bool):
-        raise ValueError(
-            "The task has invalid stage or boss metadata; leave it open for inspection"
-        )
-    update_original_song_stage_boss(original_song_id, stage, is_boss, conn)
+    if data.get("metadata_needs_review") is True and stage is None:
+        # The wizard previews keeping classification for special source categories.
+        data["resolution_preserved_metadata"] = True
+    else:
+        if type(stage) is not int or not 0 <= stage <= 9 or not isinstance(is_boss, bool):
+            raise ValueError(
+                "The task has invalid stage or boss metadata; leave it open for inspection"
+            )
+        update_original_song_stage_boss(original_song_id, stage, is_boss, conn)
     if not has_reviewed_character_mapping(original_song_id, conn):
         review_data = {
             **data,

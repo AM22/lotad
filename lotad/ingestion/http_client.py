@@ -67,6 +67,8 @@ def build_async_client(
     base_url: str,
     timeout: float = 30.0,
     cache_dir: str = ".cache/http",
+    *,
+    http2: bool = False,
 ) -> hishel.AsyncCacheClient:
     """
     Build an httpx-compatible async client with RFC-7234 disk-backed caching.
@@ -103,4 +105,5 @@ def build_async_client(
         },
         timeout=timeout,
         limits=limits,
+        http2=http2,
     )

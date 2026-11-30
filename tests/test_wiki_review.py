@@ -307,3 +307,39 @@ async def test_enrich_one_game_dry_run_executes_only_reads(engine):
     assert stats["tasks_fill_missing"] == 1
     assert stats["tasks_review_character"] == 0
     assert statements and all(sql.lstrip().startswith("SELECT") for sql in statements)
+
+
+async def test_special_theme_review_keeps_metadata_and_is_reused(engine):
+    data = dict(_task(engine, 2)["data"])
+    data.update(
+        stage=None,
+        metadata_needs_review=True,
+        wiki_slug="Embodiment_of_Scarlet_Devil",
+        wiki_character_names=["Eirin Yagokoro", "Kaguya Houraisan"],
+    )
+    with engine.begin() as conn:
+        conn.execute(models.tasks.update().where(models.tasks.c.id == 2).values(data=data))
+    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input="M\n10\ny\n")
+    assert result.exit_code == 0, result.output
+    assert "keep existing" in result.output
+    assert "Eirin Yagokoro, Kaguya Houraisan" in result.output
+    assert "Embodiment_of_Scarlet_Devil/Music" in result.output
+    assert _task(engine, 2)["data"]["resolution_preserved_metadata"]
+    with engine.connect() as conn:
+        assert wiki_review.get_original(conn, 10)["stage"] == 2
+    client = MagicMock()
+    client.get_song_listing = AsyncMock(
+        return_value={
+            "Last Word theme": "{{MusicRoom|category=Last Word theme|title=Alternate wiki title}}",
+        }
+    )
+    stats = await originals_cli._enrich_one_game(
+        client=client,
+        game=GAMES_BY_SHORT_NAME["EoSD"],
+        engine=engine,
+        dry_run=False,
+        no_spell_cards=True,
+    )
+    assert stats["themes_matched"] == 1
+    assert stats["tasks_fill_missing"] == stats["stage_updates"] == 0
+    assert _task(engine, 2)["status"] == TaskStatus.RESOLVED
