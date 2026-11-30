@@ -313,7 +313,16 @@ def parse_music_rooms(wikitext: str) -> dict[str, str]:
             continue
         # Multiple unused tracks can share this category. Their intended roles
         # in comments are not evidence of a stage or character in the game.
-        if re.match(r"^unused\b", clean_wiki_text(category), re.IGNORECASE):
+        category_text = clean_wiki_text(category)
+        if re.match(r"^unused\b", category_text, re.IGNORECASE):
+            continue
+        # These utility tracks have neither a supported stage value nor a
+        # character role. Keep ending (8) and staff-roll (9) themes eligible.
+        if re.fullmatch(
+            r"(?:score|name (?:register|registration)|game over)(?: theme)?",
+            category_text,
+            re.IGNORECASE,
+        ):
             continue
         if category in sections:
             raise ValueError(f"Duplicate MusicRoom category: {category}")

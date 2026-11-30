@@ -504,11 +504,13 @@ async def _enrich_one_game(
                 if is_boss_changed:
                     stats["is_boss_updates"] += 1
 
+            unresolved_names: list[str] = []
             for character_name in parsed.character_names or (
                 (parsed.character_name,) if parsed.character_name else ()
             ):
                 character_id = match_character_by_name(character_name, conn)
                 if character_id is None:
+                    unresolved_names.append(character_name)
                     stats["char_unresolved"] += 1
                     console.print(
                         f"  [red]?[/red] character not in DB: {character_name!r} ({heading_line})"
@@ -527,6 +529,36 @@ async def _enrich_one_game(
                         upsert_character_work(character_id, work_id, AppearanceType.BOSS, conn)
                     elif parsed.is_midboss and not dry_run:
                         upsert_character_work(character_id, work_id, AppearanceType.MIDBOSS, conn)
+
+            if unresolved_names:
+                inserted = create_review_character_mapping_task(
+                    title=(
+                        f"Resolve wiki characters for {japanese_title!r} ({game.works_short_name})"
+                    ),
+                    data={
+                        "original_song_id": original_song_id,
+                        "work_id": work_id,
+                        "work_short_name": game.works_short_name,
+                        "wiki_slug": game.wiki_slug,
+                        "wiki_page": f"{game.wiki_slug}/Music",
+                        "wiki_heading": heading_line,
+                        "japanese_title": japanese_title,
+                        "wiki_character_names": list(parsed.character_names)
+                        or ([parsed.character_name] if parsed.character_name else []),
+                        "unresolved_character_names": unresolved_names,
+                        "stage": parsed.stage,
+                        "character_only": parsed.character_only,
+                        "note": (
+                            "Some heading characters did not match the catalog. "
+                            "Review the full character set."
+                        ),
+                        "source": "touhouwiki_enrich",
+                    },
+                    conn=conn,
+                    dry_run=dry_run,
+                )
+                if inserted:
+                    stats["tasks_review_character"] += 1
 
         # Spell-card-derived stage-theme characters — only for non-boss
         # stage themes on games with the spell-card system.
