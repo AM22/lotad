@@ -1,15 +1,7 @@
-"""Pure-function parsers for Touhou Wiki content.
+"""Parse MusicRoom titles/categories and indexed spell-card sources.
 
-Two responsibilities:
-
-1. Parse a section heading from a ``List_by_Song/<Game>`` page into a
-   ``ThemeHeading`` capturing stage number, boss flag, and (when the heading
-   names one) the character.
-2. Extract the bold Japanese theme name out of a section's wikitext, and
-   parse spell-card template parameters out of ``Spell_Cards/<stage>`` pages.
-
-Kept side-effect-free so the unit tests can exercise the heading regex
-without touching the network.
+Legacy heading/bold helpers remain available for existing callers. Source text
+is parsed structurally without fetching or expanding arbitrary wiki templates.
 """
 
 from __future__ import annotations
@@ -31,11 +23,12 @@ class ThemeHeading:
     themes; midboss themes have ``is_boss=False`` and ``is_midboss=True``.
     """
 
-    stage: int
+    stage: int | None
     is_boss: bool
     character_name: str | None
     is_midboss: bool = False
     is_phantasm: bool = False
+    character_names: tuple[str, ...] = ()
 
 
 # Strips a trailing ``- X's theme`` (or `` - X theme``) from a heading.  Owner
@@ -58,7 +51,17 @@ def parse_section_heading(line: str, *, final_stage_number: int) -> ThemeHeading
     Returns ``None`` if the heading is not a recognized theme heading
     (e.g. ``Arrangements (album)`` or a top-level page section).
     """
-    raw = line.strip()
+    code = mwparserfromhell.parse(line)
+    links = tuple(dict.fromkeys(str(link.title).strip() for link in code.filter_wikilinks()))
+    # Group headings can name individual members in parentheses.
+    if "(" in line and ")" in line:
+        members = mwparserfromhell.parse(line[line.index("(") + 1 : line.rindex(")")])
+        member_names = tuple(
+            dict.fromkeys(str(link.title).strip() for link in members.filter_wikilinks())
+        )
+        if member_names:
+            links = member_names
+    raw = clean_wiki_text(line)
     if not raw:
         return None
 
@@ -111,15 +114,23 @@ def parse_section_heading(line: str, *, final_stage_number: int) -> ThemeHeading
         stage = 7
         rest = prefix_lower[len("phantasm") :].strip()
     else:
-        return None
+        if "last word" not in prefix_lower and "last spell" not in prefix_lower:
+            return None
+        return ThemeHeading(
+            stage=None,
+            is_boss="last spell" in prefix_lower,
+            character_name=links[0] if links else character,
+            character_names=links,
+        )
 
     is_midboss = "midboss" in rest or "mid-boss" in rest or "mid boss" in rest
-    is_boss = ("boss" in rest) and not is_midboss
+    is_boss = ("boss" in rest or "last spell" in raw.lower()) and not is_midboss
 
     return ThemeHeading(
         stage=stage,
         is_boss=is_boss,
-        character_name=character,
+        character_name=links[0] if links else character,
+        character_names=links,
         is_midboss=is_midboss,
         is_phantasm=prefix_lower.startswith("phantasm"),
     )
@@ -147,6 +158,9 @@ def extract_japanese_title(section_wikitext: str) -> str | None:
     no bold span is found in the first ~10 lines (theme tables / arrangement
     lists begin further down).
     """
+    for template in mwparserfromhell.parse(section_wikitext).filter_templates():
+        if str(template.name).strip().lower() == "musicroom" and template.has("title"):
+            return clean_wiki_text(str(template.get("title").value)) or None
     head = "\n".join(section_wikitext.splitlines()[:15])
     m = _BOLD_RE.search(head)
     if not m:
@@ -195,7 +209,7 @@ def parse_spell_card_owners(wikitext: str) -> list[str]:
     for tmpl in code.filter_templates():
         # Template name matching is whitespace-insensitive.
         name = str(tmpl.name).strip().lower()
-        if name not in {"spell card", "spellcard"}:
+        if name not in {"spell card", "spellcard", "spell card info"}:
             continue
         for param_name in ("owner", "character", "user"):
             if not tmpl.has(param_name):
@@ -236,3 +250,58 @@ def name_token_set(name: str) -> frozenset[str]:
     """
     cleaned = re.sub(r"[^a-zA-Z0-9\s'\-]", " ", name)
     return frozenset(t.lower() for t in cleaned.split() if t)
+
+
+def clean_wiki_text(value: str) -> str:
+    """Render title/category markup without footnotes or language wrappers."""
+    code = mwparserfromhell.parse(value)
+    for tag in list(code.filter_tags()):
+        if str(tag.tag).lower() == "ref":
+            code.remove(tag)
+    for template in reversed(code.filter_templates()):
+        if str(template.name).strip().lower() == "lang" and template.has("2"):
+            code.replace(template, str(template.get("2").value))
+    return str(code.strip_code()).strip()
+
+
+def parse_music_rooms(wikitext: str) -> dict[str, str]:
+    """Keep MusicRoom categories and templates, rejecting duplicate keys."""
+    sections: dict[str, str] = {}
+    for template in mwparserfromhell.parse(wikitext).filter_templates():
+        if str(template.name).strip().lower() != "musicroom":
+            continue
+        if not template.has("category") or not template.has("title"):
+            raise ValueError("MusicRoom is missing category or title")
+        category = str(template.get("category").value).strip()
+        if not category or not clean_wiki_text(str(template.get("title").value)):
+            raise ValueError("MusicRoom has an empty category or title")
+        if category in sections:
+            raise ValueError(f"Duplicate MusicRoom category: {category}")
+        sections[category] = str(template)
+    if not sections:
+        raise ValueError("Music page contains no MusicRoom templates")
+    return sections
+
+
+def spell_card_pages(wikitext: str, game_slug: str) -> dict[tuple[int, bool], list[str]]:
+    """Discover stage subpages from link targets, never display labels."""
+    root = game_slug.replace("_", " ") + "/Spell Cards"
+    pages: dict[tuple[int, bool], list[str]] = {}
+    for link in mwparserfromhell.parse(wikitext).filter_wikilinks():
+        target = str(link.title).strip().replace("_", " ").split("#", 1)[0]
+        if target.startswith("/"):
+            target = root + target
+        if not target.startswith(root + "/"):
+            continue
+        suffix = target[len(root) + 1 :]
+        match = re.fullmatch(r"Stage (\d+)[A-Za-z]?", suffix, re.IGNORECASE)
+        if match:
+            key = (int(match.group(1)), False)
+        elif suffix.lower() in {"extra", "phantasm"}:
+            key = (7, suffix.lower() == "phantasm")
+        else:
+            continue  # Last Word is practice-only, not a numbered stage.
+        bucket = pages.setdefault(key, [])
+        if target not in bucket:
+            bucket.append(target)
+    return pages
