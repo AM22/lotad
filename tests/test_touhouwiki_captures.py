@@ -240,3 +240,21 @@ def test_live_eosd_nested_owner_templates():
     owners = parse_spell_card_owners(capture("eosd_stage2")["parse"]["wikitext"])
     assert len(owners) == 15
     assert set(owners) == {"Cirno"}
+
+
+@pytest.mark.parametrize("include_used", [True, False])
+def test_unused_tracks_are_excluded_before_duplicate_category_check(include_used):
+    # Synthetic wikitext modeled on the three Unused rows in the user's SoEW screenshot.
+    text = """
+    {{MusicRoom|category=Unused|title=博麗神社境内}}
+    {{MusicRoom|category=Unused|title=陽落ちて}}
+    {{MusicRoom|category= Unused |title=封魔終演}}
+    {{MusicRoom|category=UNUSED|title=Another unused track}}
+    """
+    if include_used:
+        text += "{{MusicRoom|category=Stage 1 theme|title=Used stage music}}"
+    sections = parse_music_rooms(text)
+    assert list(sections) == (["Stage 1 theme"] if include_used else [])
+    assert [extract_japanese_title(body) for body in sections.values()] == (
+        ["Used stage music"] if include_used else []
+    )

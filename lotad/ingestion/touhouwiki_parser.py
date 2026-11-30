@@ -270,20 +270,26 @@ def clean_wiki_text(value: str) -> str:
 
 
 def parse_music_rooms(wikitext: str) -> dict[str, str]:
-    """Keep MusicRoom categories and templates, rejecting duplicate keys."""
+    """Keep used MusicRoom entries; unused tracks have no released-game role."""
     sections: dict[str, str] = {}
+    found_music_room = False
     for template in mwparserfromhell.parse(wikitext).filter_templates():
         if str(template.name).strip().lower() != "musicroom":
             continue
+        found_music_room = True
         if not template.has("category") or not template.has("title"):
             raise ValueError("MusicRoom is missing category or title")
         category = str(template.get("category").value).strip()
         if not category or not clean_wiki_text(str(template.get("title").value)):
             raise ValueError("MusicRoom has an empty category or title")
+        # Multiple unused tracks can share this category. Their intended roles
+        # in comments are not evidence of a stage or character in the game.
+        if clean_wiki_text(category).casefold() == "unused":
+            continue
         if category in sections:
             raise ValueError(f"Duplicate MusicRoom category: {category}")
         sections[category] = str(template)
-    if not sections:
+    if not found_music_room:
         raise ValueError("Music page contains no MusicRoom templates")
     return sections
 
