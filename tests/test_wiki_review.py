@@ -453,7 +453,7 @@ def _prepare_older_original(engine):
         (19, None, 2023, 2001, True),
         (None, 6, 2001, 2002, False),
         (None, None, 2001, 2000, True),
-        (None, None, 2001, 2001, False),
+        (None, None, 2001, 2001, True),
         (None, None, None, 2000, False),
         (None, None, 2001, None, False),
     ],
@@ -520,16 +520,16 @@ def test_older_picker_paginates_without_database_ids(engine):
     assert _task(engine, 2)["data"]["resolved_original_song_id"] == 113
 
 
-def test_canonical_save_rejects_future_and_ambiguous_games(engine):
+def test_canonical_save_rejects_future_and_undated_games(engine):
     # Existing fixture's target has no chronology; display and save both exclude it.
     with engine.connect() as conn:
         assert wiki_review.list_older_game_originals(conn, 1) == []
-    with pytest.raises(ValueError, match="verifiably older"), engine.begin() as conn:
+    with pytest.raises(ValueError, match="eligible older"), engine.begin() as conn:
         wiki_review.resolve_missing_theme(conn, 2, 30, canonical=True)
     _prepare_older_original(engine)
     with engine.begin() as conn:
         conn.execute(models.works.update().where(models.works.c.id == 2).values(canonical_order=20))
-    with pytest.raises(ValueError, match="verifiably older"), engine.begin() as conn:
+    with pytest.raises(ValueError, match="eligible older"), engine.begin() as conn:
         wiki_review.resolve_missing_theme(conn, 2, 30, canonical=True)
     assert _task(engine, 2)["status"] == TaskStatus.OPEN
 
@@ -667,3 +667,20 @@ def test_review_source_refresh_keeps_other_sources(engine):
             "First": ["A", "C"],
             "Second": ["B"],
         }
+
+
+def test_same_year_without_series_order_is_selectable_and_savable(engine):
+    _prepare_older_original(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            models.works.update()
+            .where(models.works.c.id == 2)
+            .values(
+                canonical_order=None,
+                release_year=2002,
+            )
+        )
+    with engine.begin() as conn:
+        assert [row["id"] for row in wiki_review.list_older_game_originals(conn, 1)] == [30]
+        wiki_review.resolve_missing_theme(conn, 2, 30, canonical=True)
+    assert _task(engine, 2)["data"]["resolved_original_song_id"] == 30

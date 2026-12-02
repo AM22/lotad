@@ -54,8 +54,9 @@ resolution offers separate paths:
   search works only when that text exists in the stored title fields.
 
 Older-game eligibility uses canonical series order where both games have it,
-otherwise strictly earlier release years. Unknown dates and same-year cases
-without comparable series order are excluded. Saving rechecks eligibility.
+otherwise the same or an earlier release year. Same-year games are included
+when only years can be compared, since their release order is unknown. Unknown
+dates are excluded. Saving rechecks eligibility.
 
 Older-game matches always preserve the base original's stage/boss values.
 Same-game preservation uses the same canonical-mapping behavior. Enrichment

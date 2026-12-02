@@ -194,10 +194,11 @@ def _pick_page(
 def _pick_older_original(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     console.print(
         "Older games use series order, or release year across series. "
-        "Unknown dates and ambiguous same-year releases are excluded."
+        "Same-year games are included when only years can be compared; "
+        "their release order is unknown. Unknown dates are excluded."
     )
     if not rows:
-        console.print("No originals from verifiably older games are available.")
+        console.print("No originals from eligible older or same-year games are available.")
         return None
     while True:
         query = click.prompt("Search a stored title, B browse by game, or Q back").strip()

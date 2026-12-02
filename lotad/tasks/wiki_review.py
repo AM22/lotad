@@ -77,9 +77,9 @@ def list_work_originals(conn: Connection, work_id: int) -> list[dict[str, Any]]:
 
 
 def is_older_game(candidate: dict[str, Any], source: dict[str, Any]) -> bool:
-    """Prefer series order; use strict release-year ordering across series.
+    """Prefer series order; otherwise allow games from the same or an earlier year.
 
-    Unknown dates and ambiguous same-year cross-series releases are excluded.
+    Unknown dates are excluded; year-only comparisons cannot order same-year releases.
     """
     if candidate["id"] == source["id"] or candidate["media_type"] != "GAME":
         return False
@@ -90,7 +90,7 @@ def is_older_game(candidate: dict[str, Any], source: dict[str, Any]) -> bool:
     return (
         candidate["release_year"] is not None
         and source["release_year"] is not None
-        and candidate["release_year"] < source["release_year"]
+        and candidate["release_year"] <= source["release_year"]
     )
 
 
@@ -207,7 +207,7 @@ def resolve_missing_theme(
             raise ValueError("Select an original from the task's work or use canonical matching")
         eligible = list_older_game_originals(conn, data["work_id"])
         if original_song_id not in {row["id"] for row in eligible}:
-            raise ValueError("Select an original from a verifiably older game")
+            raise ValueError("Select an original from an eligible older or same-year game")
     stage, is_boss = data.get("stage"), data.get("is_boss")
     if canonical:
         data["resolution_preserved_metadata"] = True
