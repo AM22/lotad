@@ -593,20 +593,6 @@ Before running any LOTAD code, complete these one-time setup steps:
 
 Each bullet below corresponds to roughly one implementable unit of work (think: a JIRA ticket or a PR). Dependencies between bullets are listed where relevant.
 
-**Progress snapshot — 2026-12-02**, checked against `main` at `b764ef1`. This records shipped functionality, not completion of every production backfill.
-
-| Area | Status |
-| --- | --- |
-| M0–M4 | Core ingestion and task workflows shipped; Arrangement Chronicle and the adversarial-content guard remain deferred. |
-| M5 | Original catalog ingestion, targeted source repair, wiki enrichment, and wiki review shipped. Broader character mapping, normalization, and analytics validation remain open. |
-| M6 | Not implemented: `lotad score` is still a CLI group stub, with no scoring engine. |
-| M7 | Playlist sync and manual metadata refresh shipped; scheduling, Sheets import, and folder ingestion remain open. |
-
-Recent merges: [#49](https://github.com/AM22/lotad/pull/49) (sync/refresh), [#53](https://github.com/AM22/lotad/pull/53) (original-source repair), [#52](https://github.com/AM22/lotad/pull/52) (wiki enrichment), and [#54](https://github.com/AM22/lotad/pull/54) (wiki review/canonical matching). The TouhouDB contribution POC remains unmerged: [#50](https://github.com/AM22/lotad/pull/50) provides the authenticated writer; [#51](https://github.com/AM22/lotad/pull/51) stacks the candidate finder/CLI on it.
-
-**Suggested next slice:** validate arrangement-count queries in the query cookbook, then build raw playlist-weight scoring and original/artist rankings. Follow with normalization fetching and normalized rankings. Character rankings need explicit treatment of confidence and incomplete mappings; remaining Hifuu/original-composition mapping need not block original/artist analytics. Scheduling and the contribution POC can proceed independently.
-
-
 ---
 
 #### Milestone 0 — Project Scaffolding *(Complete)*
