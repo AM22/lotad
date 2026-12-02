@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 
-from lotad.ingestion.touhoudb_models import SongDetail
+from lotad.ingestion.touhoudb_client import (
+    OriginalChainError,
+    TouhouDBClient,
+    _extract_additional_original_ids,
+)
+from lotad.ingestion.touhoudb_models import SongDetail, SongNotes, WebLink
 
 
 def _song(id: int, original_version_id: int | None) -> SongDetail:
@@ -17,8 +23,6 @@ def _song(id: int, original_version_id: int | None) -> SongDetail:
 async def test_resolve_original_chain_eastern_story_includes_parent():
     """When the chain resolves to テーマ・オブ・イースタンストーリー (TouhouDB ID 2445),
     the direct parent is also returned as a co-original."""
-    from lotad.ingestion.touhoudb_client import TouhouDBClient
-
     # Chain: fan arrangement (999) → ZUN remix (500, originalVersionId=2445)
     #        → Eastern Story (2445, originalVersionId=None)
     side_effects = {
@@ -30,7 +34,7 @@ async def test_resolve_original_chain_eastern_story_includes_parent():
     async def fake_get_song(song_id, **_kwargs):
         return side_effects[song_id]
 
-    async def fake_fetch_notes(song_id):
+    async def fake_fetch_notes(song_id, *, strict=False):
         return None
 
     with (
@@ -48,8 +52,6 @@ async def test_resolve_original_chain_eastern_story_includes_parent():
 @pytest.mark.asyncio
 async def test_resolve_original_chain_non_eastern_story_unaffected():
     """A normal chain that does NOT end at 2445 should return only the leaf."""
-    from lotad.ingestion.touhoudb_client import TouhouDBClient
-
     side_effects = {
         100: _song(100, original_version_id=200),
         200: _song(200, original_version_id=None),
@@ -58,7 +60,7 @@ async def test_resolve_original_chain_non_eastern_story_unaffected():
     async def fake_get_song(song_id, **_kwargs):
         return side_effects[song_id]
 
-    async def fake_fetch_notes(song_id):
+    async def fake_fetch_notes(song_id, *, strict=False):
         return None
 
     with (
@@ -75,7 +77,6 @@ async def test_resolve_original_chain_non_eastern_story_unaffected():
 @pytest.mark.asyncio
 async def test_resolve_original_chain_eastern_story_direct_parent_none():
     """If the chain starts directly at Eastern Story (no parent), only 2445 is returned."""
-    from lotad.ingestion.touhoudb_client import TouhouDBClient
 
     async def fake_get_song(song_id, **_kwargs):
         return _song(2445, original_version_id=None)
@@ -85,3 +86,183 @@ async def test_resolve_original_chain_eastern_story_direct_parent_none():
         result = await client.resolve_original_chain(2445)
 
     assert result == [2445]
+
+
+@pytest.mark.parametrize(
+    ("root", "parent", "extras"),
+    [
+        (
+            60731,
+            107,
+            [
+                108,
+                109,
+                110,
+                111,
+                112,
+                113,
+                114,
+                115,
+                116,
+                117,
+                118,
+                78,
+                119,
+                120,
+                121,
+                122,
+                123,
+                124,
+                125,
+            ],
+        ),
+        (143864, 811, [812, 813, 814, 815, 581]),
+    ],
+)
+async def test_resolve_original_chain_reads_medley_source_list(root, parent, extras):
+    # Source IDs reproduce the public Originals lists; titles are irrelevant to traversal.
+    graph = {root: _song(root, parent), parent: _song(parent, 2445), 2445: _song(2445, None)}
+    graph.update({sid: _song(sid, None) for sid in extras})
+    notes = SongNotes(
+        original="Originals:\n"
+        + "\n".join(f"[Source](http://touhoudb.com/S/{sid})" for sid in [parent, *extras])
+    )
+    get_song = AsyncMock(side_effect=lambda sid, **kw: graph[sid])
+    get_notes = AsyncMock(side_effect=lambda sid, **kw: notes if sid == root else None)
+    with (
+        patch.object(TouhouDBClient, "get_song", get_song),
+        patch.object(TouhouDBClient, "_fetch_song_notes", get_notes),
+    ):
+        result = await object.__new__(TouhouDBClient).resolve_original_chain(root, strict=True)
+    assert set(result) == {2445, parent, *extras}
+    assert len(result) == len(set(result))
+    assert get_song.call_count == len(graph)
+
+
+async def test_resolve_original_chain_merges_sources_from_intermediate_nodes():
+    graph = {1: _song(1, 2), 2: _song(2, 3), 3: _song(3, None), 4: _song(4, 3)}
+    graph[1].notes = SongNotes(english="Originals:\n[extra](https://touhoudb.com/S/4)")
+    graph[2].notes = SongNotes(original="Originals:\n[shared](https://touhoudb.com/S/4)")
+    with (
+        patch.object(
+            TouhouDBClient, "get_song", AsyncMock(side_effect=lambda sid, **kw: graph[sid])
+        ) as fetch,
+        patch.object(TouhouDBClient, "_fetch_song_notes", AsyncMock(return_value=None)),
+    ):
+        assert await object.__new__(TouhouDBClient).resolve_original_chain(1, strict=True) == [3]
+    assert fetch.call_count == 4
+
+
+@pytest.mark.parametrize("extra_cycle", [False, True])
+async def test_resolve_original_chain_rejects_cycles(extra_cycle):
+    graph = {1: _song(1, 2), 2: _song(2, None if extra_cycle else 1), 3: _song(3, 1)}
+    graph[1].notes = (
+        SongNotes(english="Originals:\n[cycle](https://touhoudb.com/S/3)")
+        if extra_cycle
+        else SongNotes()
+    )
+    with (
+        patch.object(
+            TouhouDBClient, "get_song", AsyncMock(side_effect=lambda sid, **kw: graph[sid])
+        ),
+        patch.object(TouhouDBClient, "_fetch_song_notes", AsyncMock(return_value=None)),
+        pytest.raises(OriginalChainError),
+    ):
+        await object.__new__(TouhouDBClient).resolve_original_chain(1, strict=True)
+
+
+async def test_resolve_original_chain_rejects_depth_limit():
+    with (
+        patch.object(
+            TouhouDBClient, "get_song", AsyncMock(side_effect=lambda sid, **kw: _song(sid, sid + 1))
+        ),
+        patch.object(TouhouDBClient, "_fetch_song_notes", AsyncMock(return_value=None)),
+        pytest.raises(OriginalChainError),
+    ):
+        await object.__new__(TouhouDBClient).resolve_original_chain(1, max_depth=2, strict=True)
+
+
+async def test_resolve_original_chain_propagates_missing_extra():
+    async def fetch(sid, **kwargs):
+        if sid == 3:
+            raise httpx.HTTPStatusError(
+                "missing",
+                request=httpx.Request("GET", "https://touhoudb.com"),
+                response=httpx.Response(404),
+            )
+        song = _song(sid, 2 if sid == 1 else None)
+        song.notes = SongNotes(english="Originals:\n[missing](https://touhoudb.com/S/3)")
+        return song
+
+    with (
+        patch.object(TouhouDBClient, "get_song", AsyncMock(side_effect=fetch)),
+        pytest.raises(OriginalChainError),
+    ):
+        await object.__new__(TouhouDBClient).resolve_original_chain(1, strict=True)
+
+
+def test_extract_additional_original_ids_preserves_unlabelled_references():
+    song = _song(1, 2)
+    song.notes = SongNotes(
+        english=(
+            "Inspired by [other](https://touhoudb.com/S/99)\n"
+            "Originals:\n[source](https://touhoudb.com/S/2)\n\n"
+            "See also:\n[remix](https://touhoudb.com/S/98)"
+        )
+    )
+    song.webLinks = [
+        WebLink(url="https://touhoudb.com/S/3", description="Original source"),
+        WebLink(url="https://touhoudb.com/S/4", description="Remix"),
+        WebLink(url="https://touhoudb.com/S/5", description="Original", disabled=True),
+    ]
+    assert _extract_additional_original_ids(song) == {2, 3, 4, 98, 99}
+
+
+async def test_resolve_original_chain_cached_branch_respects_depth_limit():
+    graph = {1: _song(1, 2), 2: _song(2, 3), 3: _song(3, None), 4: _song(4, 2)}
+    graph[1].notes = SongNotes(english="Originals:\n[longer path](https://touhoudb.com/S/4)")
+    with (
+        patch.object(
+            TouhouDBClient, "get_song", AsyncMock(side_effect=lambda sid, **kw: graph[sid])
+        ),
+        patch.object(TouhouDBClient, "_fetch_song_notes", AsyncMock(return_value=None)),
+        pytest.raises(OriginalChainError),
+    ):
+        await object.__new__(TouhouDBClient).resolve_original_chain(1, max_depth=3, strict=True)
+
+
+async def test_resolve_original_chain_innocence_unofficial_links():
+    # Public references on 20850 are labelled "TouhouDB - <title>", not "Original".
+    extras = [472, 624, 618, 606, 593, 474]
+    graph = {sid: _song(sid, None) for sid in [476, *extras]}
+    graph[20850] = SongDetail.model_validate(
+        {
+            "id": 20850,
+            "name": "二人の結晶-INNOCENCE-",
+            "originalVersionId": 476,
+            "webLinks": [
+                {
+                    "url": f"https://touhoudb.com/S/{sid}",
+                    "category": "Reference",
+                    "description": "TouhouDB - source title",
+                }
+                for sid in extras
+            ]
+            + [
+                {
+                    "url": "https://soundcloud.com/dawn-records/innocence",
+                    "category": "Official",
+                    "description": "Song's Preview/Demo",
+                }
+            ],
+            "alternateVersions": [{"id": 999, "name": "Alternate arrangement"}],
+        }
+    )
+    fetch = AsyncMock(side_effect=lambda sid, **kw: graph[sid])
+    with (
+        patch.object(TouhouDBClient, "get_song", fetch),
+        patch.object(TouhouDBClient, "_fetch_song_notes", AsyncMock(return_value=None)),
+    ):
+        result = await object.__new__(TouhouDBClient).resolve_original_chain(20850, strict=True)
+    assert set(result) == {476, *extras}
+    assert 999 not in [call.args[0] for call in fetch.call_args_list]

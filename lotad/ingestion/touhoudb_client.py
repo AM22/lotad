@@ -19,6 +19,7 @@ import re
 from typing import Any
 
 import httpx
+from pydantic import ValidationError
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
 
 from lotad.config import Settings
@@ -89,7 +90,7 @@ def _extract_youtube_id(url: str) -> str | None:
 
 def _extract_additional_original_ids(detail: SongDetail) -> set[int]:
     """
-    Scan a song's notes and webLinks for touhoudb.com/S/<id> references.
+    Collect TouhouDB song references from notes and enabled web links.
 
     TouhouDB only supports one ``originalVersionId`` per song, so medleys that
     draw from multiple ZUN originals encode the extras in freeform notes or as
@@ -103,15 +104,18 @@ def _extract_additional_original_ids(detail: SongDetail) -> set[int]:
     ids: set[int] = set()
 
     if detail.notes:
-        for m in _TOUHOUDB_SONG_RE.finditer(detail.notes.all_text()):
-            ids.add(int(m.group(1)))
+        ids.update(int(m.group(1)) for m in _TOUHOUDB_SONG_RE.finditer(detail.notes.all_text()))
 
+    # Unofficial references often use only the song title, with no "Original" label.
     for link in detail.webLinks:
         if not link.disabled:
-            for m in _TOUHOUDB_SONG_RE.finditer(link.url):
-                ids.add(int(m.group(1)))
+            ids.update(int(m.group(1)) for m in _TOUHOUDB_SONG_RE.finditer(link.url))
 
     return ids
+
+
+class OriginalChainError(ValueError):
+    """An incomplete original chain cannot safely replace existing links."""
 
 
 class TouhouDBClient:
@@ -242,7 +246,7 @@ class TouhouDBClient:
         data = await self._get(f"/songs/{song_id}", fields=fields, lang="Default")
         return SongDetail.model_validate(data)
 
-    async def _fetch_song_notes(self, song_id: int) -> SongNotes | None:
+    async def _fetch_song_notes(self, song_id: int, *, strict: bool = False) -> SongNotes | None:
         """
         Fetch a song's notes via the ``/api/songs/{id}/for-edit`` endpoint.
 
@@ -259,16 +263,22 @@ class TouhouDBClient:
         try:
             data = await self._get(f"/songs/{song_id}/for-edit")
         except httpx.HTTPStatusError:
+            if strict:
+                raise
             logger.debug("Could not fetch for-edit data for song %d", song_id)
             return None
 
+        if strict and not isinstance(data, dict):
+            raise OriginalChainError(f"Invalid notes response for song {song_id}")
         notes_data = data.get("notes") if isinstance(data, dict) else None
         if not notes_data:
             return None
 
         try:
             return SongNotes.model_validate(notes_data)
-        except Exception:
+        except ValidationError:
+            if strict:
+                raise
             logger.debug("Could not parse notes for song %d", song_id)
             return None
 
@@ -286,124 +296,60 @@ class TouhouDBClient:
         self,
         song_id: int,
         *,
-        _visited: frozenset[int] | None = None,
-        _depth: int = 0,
         max_depth: int = 10,
-        _parent_detail: SongDetail | None = None,
+        strict: bool = False,
     ) -> list[int]:
-        """
-        Recursively follow ``originalVersionId`` links to all leaf originals.
+        """Resolve primary chains and source references at every non-leaf node."""
+        completed: dict[int, list[int]] = {}
+        heights: dict[int, int] = {}
+        active: set[int] = set()
 
-        TouhouDB only stores one ``originalVersionId`` per song, but medleys
-        and mashups often draw from multiple ZUN source themes.  The extras are
-        encoded as ``touhoudb.com/S/<id>`` markdown links in the notes of the
-        node that directly points to the first leaf (the "penultimate" node).
+        async def visit(current_id: int, depth: int) -> list[int]:
+            # Cached branches must still respect the depth of their new path.
+            if current_id in active or depth + heights.get(current_id, 0) >= max_depth:
+                message = f"Cycle or depth limit in original chain at song {current_id}"
+                if strict:
+                    raise OriginalChainError(message)
+                logger.warning(message)
+                return []
+            if current_id in completed:
+                return completed[current_id]
+            try:
+                detail = await self.get_song(current_id, fields=_CHAIN_FIELDS)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 404:
+                    if strict:
+                        raise OriginalChainError(
+                            f"Original song {current_id} returned 404"
+                        ) from exc
+                    logger.warning(f"Original song {current_id} returned 404")
+                    return []
+                raise
+            active.add(current_id)
+            try:
+                if detail.originalVersionId is None:
+                    result = [current_id]
+                    heights[current_id] = 0
+                else:
+                    if detail.notes is None:
+                        detail.notes = await self._fetch_song_notes(current_id, strict=strict)
+                    sources = _extract_additional_original_ids(detail)
+                    sources.discard(detail.originalVersionId)
+                    result = await visit(detail.originalVersionId, depth + 1)
+                    # Official themes derived from Eastern Story retain their own identity.
+                    if detail.originalVersionId == _EASTERN_STORY_TOUHOUDB_ID:
+                        result = [*result, current_id]
+                    for source_id in sorted(sources):
+                        result = [*result, *await visit(source_id, depth + 1)]
+                    heights[current_id] = 1 + max(
+                        heights.get(sid, 0) for sid in sources | {detail.originalVersionId}
+                    )
+                completed[current_id] = list(dict.fromkeys(result))
+                return completed[current_id]
+            finally:
+                active.remove(current_id)
 
-        Because the standard ``/api/songs/{id}`` endpoint does not expose notes
-        (there is no valid "Notes" value in ``SongOptionalFields``), notes are
-        fetched on demand via ``/api/songs/{id}/for-edit`` when a leaf is found
-        and the penultimate node's notes are absent.
-
-        Algorithm:
-        1. Follow ``originalVersionId`` toward the leaf, passing each node's
-           detail as ``_parent_detail`` to the next recursive call.
-        2. When a leaf is found (``originalVersionId is None``):
-           a. Add its ID to the result list.
-           b. If ``_parent_detail.notes`` is absent, fetch them from for-edit.
-           c. Scan ``_parent_detail``'s notes and webLinks for additional
-              ``touhoudb.com/S/<id>`` references.
-           d. For each new ID found, recursively resolve its own chain and
-              collect the results.
-        3. Deduplicate via ``_visited`` / ``queued`` throughout.
-
-        Returns a list of TouhouDB song IDs that are the leaf ZUN originals.
-        """
-        if _visited is None:
-            _visited = frozenset()
-
-        if song_id in _visited:
-            # Already accounted for in this traversal (e.g. an alternate version
-            # whose originalVersionId points back to an ancestor).  No new
-            # originals via this path.
-            return []
-
-        if _depth >= max_depth:
-            logger.warning(
-                "Original chain for song %d: max depth reached at depth %d",
-                song_id,
-                _depth,
-            )
-            return [song_id]
-
-        try:
-            detail = await self.get_song(song_id, fields=_CHAIN_FIELDS)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 404:
-                return [song_id]
-            raise
-
-        if detail.originalVersionId is None:
-            # Leaf node — this is a ZUN original.
-            leaf_ids = [song_id]
-
-            # Special case: テーマ・オブ・イースタンストーリー is the source for many
-            # distinct ZUN-composed themes.  Rather than collapsing all of them to this
-            # single leaf, also include the direct parent as a co-original so that each
-            # ZUN remix is credited alongside the ultimate source.
-            if song_id == _EASTERN_STORY_TOUHOUDB_ID and _parent_detail is not None:
-                leaf_ids.append(_parent_detail.id)
-
-            # Scan the penultimate node for additional originals.
-            if _parent_detail is not None:
-                # Notes are not returned by the standard /api/songs/{id} endpoint
-                # (there is no valid "Notes" SongOptionalField).  Fetch them now
-                # via the for-edit endpoint so we can find touhoudb.com/S/<id>
-                # links that encode additional originals in medleys/mashups.
-                if _parent_detail.notes is None:
-                    _parent_detail.notes = await self._fetch_song_notes(_parent_detail.id)
-
-                extra_ids = _extract_additional_original_ids(_parent_detail)
-                extra_ids.discard(song_id)  # already have this one
-
-                new_visited = _visited | {song_id}
-                # ``queued`` tracks extra IDs we've already dispatched to avoid
-                # double-processing in the loop.  Kept separate from ``new_visited``
-                # so that branch leaves (which equal the dispatched extra_id) are
-                # not accidentally filtered out by the ``if leaf not in new_visited``
-                # check below.
-                queued: set[int] = set()
-                for extra_id in sorted(extra_ids):  # sorted for deterministic order
-                    if extra_id in new_visited or extra_id in queued:
-                        continue
-                    queued.add(extra_id)
-                    try:
-                        branch = await self.resolve_original_chain(
-                            extra_id,
-                            _visited=new_visited,
-                            _depth=_depth + 1,
-                            max_depth=max_depth,
-                            # No _parent_detail — each branch resolves independently
-                        )
-                    except httpx.HTTPStatusError as exc:
-                        if exc.response.status_code == 404:
-                            logger.warning("Extra original ID %d returned 404 — skipping", extra_id)
-                            continue
-                        raise
-                    for leaf in branch:
-                        if leaf not in new_visited:
-                            leaf_ids.append(leaf)
-                            new_visited = new_visited | {leaf}
-
-            return leaf_ids
-
-        _visited = _visited | {song_id}
-        return await self.resolve_original_chain(
-            detail.originalVersionId,
-            _visited=_visited,
-            _depth=_depth + 1,
-            max_depth=max_depth,
-            _parent_detail=detail,
-        )
+        return await visit(song_id, 0)
 
     async def bulk_match_playlist(
         self,

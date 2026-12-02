@@ -68,18 +68,28 @@ def originals() -> None:
     type=int,
     help="Process at most N songs (useful with --dry-run for testing).",
 )
-def scrape(dry_run: bool, limit: int | None) -> None:
+@click.option(
+    "--song-id",
+    "song_ids",
+    type=click.IntRange(min=1),
+    multiple=True,
+    help="Backfill a verified source theme by TouhouDB ID (repeatable).",
+)
+def scrape(dry_run: bool, limit: int | None, song_ids: tuple[int, ...]) -> None:
     """Scrape all original songs by ZUN and U2 Akiyama from TouhouDB.
+
+    With --song-id, fetch only those explicitly verified source themes, including
+    official themes classified as Arrangement. Existing IDs are upserted.
 
     Upserts them into original_songs, links characters via
     original_song_characters (confidence=MEDIUM), then resolves any open
     FILL_MISSING_INFO tasks whose original_touhoudb_ids match a newly
     inserted song.
     """
-    asyncio.run(_run_scrape(dry_run=dry_run, limit=limit))
+    asyncio.run(_run_scrape(dry_run=dry_run, limit=limit, song_ids=song_ids))
 
 
-async def _run_scrape(*, dry_run: bool, limit: int | None) -> None:
+async def _run_scrape(*, dry_run: bool, limit: int | None, song_ids: tuple[int, ...] = ()) -> None:
     settings = get_settings()
     engine = get_engine()
 
@@ -87,17 +97,17 @@ async def _run_scrape(*, dry_run: bool, limit: int | None) -> None:
         console.print("[yellow]DRY RUN — no changes will be written[/yellow]")
 
     async with TouhouDBClient.from_settings(settings) as client:
-        # Fetch originals from both composers, deduplicate by touhoudb_id
-        console.print(f"Fetching Original songs by ZUN (artist_id={_ZUN_ARTIST_ID})…")
-        zun_songs = await client.get_songs_by_artist(_ZUN_ARTIST_ID)
-
-        console.print(f"Fetching Original songs by U2 Akiyama (artist_id={_U2_AKIYAMA_ARTIST_ID})…")
-        u2_songs = await client.get_songs_by_artist(_U2_AKIYAMA_ARTIST_ID)
-
-    all_songs_by_id = {s.id: s for s in zun_songs}
-    for s in u2_songs:
-        all_songs_by_id.setdefault(s.id, s)
-    all_songs = list(all_songs_by_id.values())
+        if song_ids:
+            # Explicit IDs are operator-reviewed sources, not every Arrangement credited to ZUN.
+            all_songs = [await client.get_song(sid) for sid in dict.fromkeys(song_ids)]
+        else:
+            console.print(f"Fetching Original songs by ZUN (artist_id={_ZUN_ARTIST_ID})…")
+            zun_songs = await client.get_songs_by_artist(_ZUN_ARTIST_ID)
+            console.print(
+                f"Fetching Original songs by U2 Akiyama (artist_id={_U2_AKIYAMA_ARTIST_ID})…"
+            )
+            u2_songs = await client.get_songs_by_artist(_U2_AKIYAMA_ARTIST_ID)
+            all_songs = list({s.id: s for s in [*zun_songs, *u2_songs]}.values())
     if limit is not None:
         all_songs = all_songs[:limit]
 
