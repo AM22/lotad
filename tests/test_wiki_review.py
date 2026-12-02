@@ -461,10 +461,8 @@ def _prepare_older_original(engine):
 def test_older_game_eligibility(source_order, target_order, source_year, target_year, expected):
     source = dict(id=1, media_type="GAME", canonical_order=source_order, release_year=source_year)
     target = dict(id=2, media_type="GAME", canonical_order=target_order, release_year=target_year)
-    assert wiki_review.is_older_game(target, source) is expected
-    assert not wiki_review.is_older_game(source, source)
-    target["media_type"] = "MUSIC_CD"
-    assert not wiki_review.is_older_game(target, source)
+    assert wiki_review.is_older_work(target, source) is expected
+    assert not wiki_review.is_older_work(source, source)
 
 
 @pytest.mark.parametrize("selection", ["Old melody\n1", "古い\n1", "B\nSoEW\n1"])
@@ -523,7 +521,7 @@ def test_older_picker_paginates_without_database_ids(engine):
 def test_canonical_save_rejects_future_and_undated_games(engine):
     # Existing fixture's target has no chronology; display and save both exclude it.
     with engine.connect() as conn:
-        assert wiki_review.list_older_game_originals(conn, 1) == []
+        assert wiki_review.list_older_work_originals(conn, 1) == []
     with pytest.raises(ValueError, match="eligible older"), engine.begin() as conn:
         wiki_review.resolve_missing_theme(conn, 2, 30, canonical=True)
     _prepare_older_original(engine)
@@ -681,6 +679,72 @@ def test_same_year_without_series_order_is_selectable_and_savable(engine):
             )
         )
     with engine.begin() as conn:
-        assert [row["id"] for row in wiki_review.list_older_game_originals(conn, 1)] == [30]
+        assert [row["id"] for row in wiki_review.list_older_work_originals(conn, 1)] == [30]
         wiki_review.resolve_missing_theme(conn, 2, 30, canonical=True)
     assert _task(engine, 2)["data"]["resolved_original_song_id"] == 30
+
+
+@pytest.mark.parametrize("media_type", ["MUSIC_CD", "BOOK", "GAME"])
+@pytest.mark.parametrize(
+    "year,expected", [(2003, True), (2004, True), (2005, False), (None, False)]
+)
+def test_older_work_release_year_eligibility(media_type, year, expected):
+    source = dict(id=1, media_type="GAME", canonical_order=8, release_year=2004)
+    target = dict(id=2, media_type=media_type, canonical_order=None, release_year=year)
+    assert wiki_review.is_older_work(target, source) is expected
+
+
+def test_non_game_canonical_order_does_not_override_release_year():
+    source = dict(id=1, media_type="GAME", canonical_order=8, release_year=2004)
+    target = dict(id=2, media_type="MUSIC_CD", canonical_order=1, release_year=2005)
+    assert not wiki_review.is_older_work(target, source)
+    # The same date rule applies if a future task originates from a non-game work.
+    assert wiki_review.is_older_work(source, target)
+
+
+@pytest.mark.parametrize("media_type", ["MUSIC_CD", "BOOK"])
+@pytest.mark.parametrize("selection", ["Old melody\n1", "B\nCD\n1"])
+def test_non_game_original_search_browse_and_save(engine, media_type, selection):
+    _prepare_older_original(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            models.works.update()
+            .where(models.works.c.id == 2)
+            .values(
+                name="Earlier companion album",
+                short_name="CD",
+                media_type=media_type,
+                canonical_order=None,
+            )
+        )
+    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input=f"O\n{selection}\ny\n")
+    assert result.exit_code == 0, result.output
+    assert "older work" in result.output
+    task = _task(engine, 2)
+    assert task["status"] == TaskStatus.RESOLVED
+    assert task["data"]["resolved_original_song_id"] == 30
+    assert task["data"]["resolution_match_kind"] == "canonical"
+    with engine.connect() as conn:
+        original = wiki_review.get_original(conn, 30)
+        assert original["stage"] == 7 and original["is_boss"] is True
+        assert find_reviewed_original_song(1, "Alternate wiki title", conn) == 30
+
+
+@pytest.mark.parametrize("year", [2003, None])
+@pytest.mark.parametrize("media_type", ["MUSIC_CD", "BOOK"])
+def test_non_game_future_or_undated_original_cannot_be_saved(engine, media_type, year):
+    _prepare_older_original(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            models.works.update()
+            .where(models.works.c.id == 2)
+            .values(
+                media_type=media_type,
+                canonical_order=None,
+                release_year=year,
+            )
+        )
+    with engine.connect() as conn:
+        assert wiki_review.list_older_work_originals(conn, 1) == []
+    with pytest.raises(ValueError, match="eligible older"), engine.begin() as conn:
+        wiki_review.resolve_missing_theme(conn, 2, 30, canonical=True)

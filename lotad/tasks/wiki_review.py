@@ -76,16 +76,18 @@ def list_work_originals(conn: Connection, work_id: int) -> list[dict[str, Any]]:
     ]
 
 
-def is_older_game(candidate: dict[str, Any], source: dict[str, Any]) -> bool:
-    """Prefer series order; otherwise allow games from the same or an earlier year.
+def is_older_work(candidate: dict[str, Any], source: dict[str, Any]) -> bool:
+    """Prefer game series order; otherwise allow works from the same or an earlier year.
 
     Unknown dates are excluded; year-only comparisons cannot order same-year releases.
     """
-    if candidate["id"] == source["id"] or candidate["media_type"] != "GAME":
+    if candidate["id"] == source["id"]:
         return False
-    if source["media_type"] != "GAME":
-        return False
-    if candidate["canonical_order"] is not None and source["canonical_order"] is not None:
+    if (
+        candidate["media_type"] == source["media_type"] == "GAME"
+        and candidate["canonical_order"] is not None
+        and source["canonical_order"] is not None
+    ):
         return candidate["canonical_order"] < source["canonical_order"]
     return (
         candidate["release_year"] is not None
@@ -94,12 +96,12 @@ def is_older_game(candidate: dict[str, Any], source: dict[str, Any]) -> bool:
     )
 
 
-def list_older_game_originals(conn: Connection, work_id: int) -> list[dict[str, Any]]:
+def list_older_work_originals(conn: Connection, work_id: int) -> list[dict[str, Any]]:
     catalog = {row["id"]: dict(row) for row in conn.execute(sa.select(works)).mappings()}
     source = catalog.get(work_id)
     if source is None:
         raise ValueError("The task's work no longer exists")
-    older = {key: value for key, value in catalog.items() if is_older_game(value, source)}
+    older = {key: value for key, value in catalog.items() if is_older_work(value, source)}
     return [
         {
             **dict(row),
@@ -205,9 +207,9 @@ def resolve_missing_theme(
     if original["work_id"] != data.get("work_id"):
         if not canonical:
             raise ValueError("Select an original from the task's work or use canonical matching")
-        eligible = list_older_game_originals(conn, data["work_id"])
+        eligible = list_older_work_originals(conn, data["work_id"])
         if original_song_id not in {row["id"] for row in eligible}:
-            raise ValueError("Select an original from an eligible older or same-year game")
+            raise ValueError("Select an original from an eligible older or same-year work")
     stage, is_boss = data.get("stage"), data.get("is_boss")
     if canonical:
         data["resolution_preserved_metadata"] = True

@@ -43,24 +43,26 @@ a later browser failure does not roll back earlier committed themes.
 Run `uv run lotad tasks resolve <task-id>` for a wiki task. Missing-theme
 resolution offers separate paths:
 
-- **S — same game:** shows the existing Local ID / Name / Stage / Boss table.
+- **S — same work:** shows the existing Local ID / Name / Stage / Boss table.
   Pick a displayed ID. For classified themes, choose **A** to apply wiki
   stage/boss values, or **P** to preserve the canonical original's metadata
   when the wiki theme is an arrangement of it.
-- **O — older game:** search stored Japanese/romanized titles, or use **B** to
-  browse games. Game browsing accepts a displayed choice or an abbreviation
+- **O — older work:** search stored Japanese/romanized titles, or use **B** to
+  browse works. Work browsing accepts a displayed choice or an abbreviation
   such as UFO. Song results use page-local choice numbers, with 12 entries per
   page and **N/P** navigation. **Q** returns to the previous menu. English title
   search works only when that text exists in the stored title fields.
 
-Older-game eligibility uses canonical series order where both games have it,
-otherwise the same or an earlier release year. Same-year games are included
+Eligible works include games (including side games), music CDs such as Hifuu albums,
+and books with accompanying CDs. Older-work eligibility uses canonical series
+order where both works are games with that order; otherwise it uses the same
+or an earlier release year. Same-year works are included
 when only years can be compared, since their release order is unknown. Unknown
 dates are excluded. Saving rechecks eligibility.
 
-Older-game matches always preserve the base original's stage/boss values.
-Same-game preservation uses the same canonical-mapping behavior. Enrichment
-reuses each source-game/title mapping without applying arrangement metadata or
+Older-work matches always preserve the base original's stage/boss values.
+Same-work preservation uses the same canonical-mapping behavior. Enrichment
+reuses each source-work/title mapping without applying arrangement metadata or
 characters automatically; the queued character review is where the final
 character set is confirmed. Multiple source themes can map to one existing
 original without creating duplicate originals. One open/in-progress character

@@ -134,11 +134,11 @@ def _pick_page(
     rows: list[dict[str, Any]],
     *,
     title: str,
-    games: bool = False,
+    works: bool = False,
 ) -> dict[str, Any] | None:
     """Use page-local choice numbers, never require database IDs."""
     if not rows:
-        console.print("No matches. Try another search or browse by game.")
+        console.print("No matches. Try another search or browse by work.")
         return None
     page = 0
     size = 12
@@ -146,11 +146,11 @@ def _pick_page(
         visible = rows[page * size : (page + 1) * size]
         table = Table(title=f"{title} — page {page + 1}/{(len(rows) + size - 1) // size}")
         for column in (
-            ("Choice", "Game", "Name") if games else ("Choice", "Name", "Romanized", "Game")
+            ("Choice", "Work", "Name") if works else ("Choice", "Name", "Romanized", "Work")
         ):
             table.add_column(column)
         for number, row in enumerate(visible, 1):
-            if games:
+            if works:
                 table.add_row(str(number), row["work_short_name"] or "", row["work_name"])
             else:
                 table.add_row(
@@ -161,8 +161,8 @@ def _pick_page(
                 )
         console.print(table)
         prompt = "Choose a number, N next, P previous, Q back"
-        if games:
-            prompt += ", or a game abbreviation (e.g. UFO)"
+        if works:
+            prompt += ", or a work abbreviation (e.g. UFO)"
         choice = click.prompt(prompt).strip()
         if choice.upper() == "Q":
             return None
@@ -178,7 +178,7 @@ def _pick_page(
             else:
                 console.print("Already on the first page.")
             continue
-        if games:
+        if works:
             matches = [
                 row
                 for row in rows
@@ -193,28 +193,31 @@ def _pick_page(
 
 def _pick_older_original(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     console.print(
-        "Older games use series order, or release year across series. "
-        "Same-year games are included when only years can be compared; "
+        "Works include games, music CDs, and books. Games use series order when available; "
+        "otherwise we compare release years. "
+        "Same-year works are included when only years can be compared; "
         "their release order is unknown. Unknown dates are excluded."
     )
     if not rows:
-        console.print("No originals from eligible older or same-year games are available.")
+        console.print("No originals from eligible older or same-year works are available.")
         return None
     while True:
-        query = click.prompt("Search a stored title, B browse by game, or Q back").strip()
+        query = click.prompt("Search a stored title, B browse by work, or Q back").strip()
         if query.upper() == "Q":
             return None
         if query.upper() == "B":
-            games = {row["work_id"]: row for row in rows}
-            game = _pick_page(
-                sorted(games.values(), key=lambda row: row["work_name"]),
-                title="Older games",
-                games=True,
+            works = {row["work_id"]: row for row in rows}
+            work = _pick_page(
+                sorted(works.values(), key=lambda row: row["work_name"]),
+                title="Older works",
+                works=True,
             )
-            if game is None:
+            if work is None:
                 continue
-            choices = [row for row in rows if row["work_id"] == game["work_id"]]
-            selected = _pick_page(choices, title=f"Originals in {game['work_short_name']}")
+            choices = [row for row in rows if row["work_id"] == work["work_id"]]
+            selected = _pick_page(
+                choices, title=f"Originals in {work['work_short_name'] or work['work_name']}"
+            )
         else:
             query = normalize_japanese_title(query).casefold()
             if not query:
@@ -241,7 +244,7 @@ def _resolve_wiki_missing_theme(task_id: int, ctx: dict[str, Any]) -> None:
     _show_source(data)
     while True:
         console.print(
-            "[S] Pick original (same game)  [O] Pick original (older game)  [D] Dismiss  [Q] Quit"
+            "[S] Pick original (same work)  [O] Pick original (older work)  [D] Dismiss  [Q] Quit"
         )
         choice = click.prompt(
             "Choice", type=click.Choice(["S", "O", "D", "Q"], case_sensitive=False), default="Q"
@@ -255,7 +258,7 @@ def _resolve_wiki_missing_theme(task_id: int, ctx: dict[str, Any]) -> None:
         canonical = choice == "O"
         if canonical:
             with engine.connect() as conn:
-                older = wiki_review.list_older_game_originals(conn, work_id)
+                older = wiki_review.list_older_work_originals(conn, work_id)
             original = _pick_older_original(older)
             if original is None:
                 continue
@@ -270,8 +273,8 @@ def _resolve_wiki_missing_theme(task_id: int, ctx: dict[str, Any]) -> None:
             console.print(table)
             if not originals:
                 console.print(
-                    "No originals are available for this game. "
-                    "Backfill the catalog or choose an older game."
+                    "No originals are available for this work. "
+                    "Backfill the catalog or choose an older work."
                 )
                 continue
             selected = click.prompt(
@@ -284,7 +287,7 @@ def _resolve_wiki_missing_theme(task_id: int, ctx: dict[str, Any]) -> None:
                 continue
             original = next(row for row in originals if row["id"] == int(selected))
             # Missing classification already preserves metadata. Otherwise make
-            # arrangements of a same-game original an explicit choice too.
+            # arrangements of a same-work original an explicit choice too.
             if data.get("stage") is not None:
                 console.print(
                     "[A] Apply wiki stage/boss metadata  "
