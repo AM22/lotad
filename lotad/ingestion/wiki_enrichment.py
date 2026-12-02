@@ -52,6 +52,74 @@ _CONFIDENCE_RANK: dict[str, int] = {
 _TITLE_SIMILARITY_THRESHOLD = 0.85
 
 
+def has_reviewed_character_mapping(original_song_id: int, conn: Connection) -> bool:
+    """Return whether a human confirmed this original's character set."""
+    return (
+        conn.execute(
+            sa.select(tasks.c.id)
+            .where(
+                tasks.c.task_type == TaskType.REVIEW_CHARACTER_MAPPING,
+                tasks.c.status == TaskStatus.RESOLVED,
+                tasks.c.data["original_song_id"].as_integer() == original_song_id,
+                tasks.c.data["resolution_action"].as_string() == "confirm_characters",
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
+def find_reviewed_original_song(work_id: int, japanese_title: str, conn: Connection) -> int | None:
+    """Reuse a same-work match or an explicitly approved canonical mapping."""
+    row = (
+        conn.execute(
+            sa.select(original_songs.c.id)
+            .join(
+                tasks, tasks.c.data["resolved_original_song_id"].as_integer() == original_songs.c.id
+            )
+            .where(
+                tasks.c.task_type == TaskType.FILL_MISSING_INFO,
+                tasks.c.status == TaskStatus.RESOLVED,
+                tasks.c.data["source"].as_string() == "touhouwiki_enrich",
+                tasks.c.data["work_id"].as_integer() == work_id,
+                tasks.c.data["japanese_title"].as_string() == japanese_title,
+                sa.or_(
+                    original_songs.c.work_id == work_id,
+                    tasks.c.data["resolution_match_kind"].as_string() == "canonical",
+                ),
+            )
+            .order_by(tasks.c.resolved_at.desc(), tasks.c.id.desc())
+            .limit(1)
+        )
+        .mappings()
+        .first()
+    )
+    return int(row["id"]) if row is not None else None
+
+
+def is_canonical_theme_match(
+    work_id: int,
+    japanese_title: str,
+    original_song_id: int,
+    conn: Connection,
+) -> bool:
+    """A canonical mapping must never apply the arrangement's metadata on reruns."""
+    row = conn.execute(
+        sa.select(tasks.c.data)
+        .where(
+            tasks.c.task_type == TaskType.FILL_MISSING_INFO,
+            tasks.c.status == TaskStatus.RESOLVED,
+            tasks.c.data["source"].as_string() == "touhouwiki_enrich",
+            tasks.c.data["work_id"].as_integer() == work_id,
+            tasks.c.data["japanese_title"].as_string() == japanese_title,
+            tasks.c.data["resolved_original_song_id"].as_integer() == original_song_id,
+        )
+        .order_by(tasks.c.resolved_at.desc(), tasks.c.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return isinstance(row, dict) and row.get("resolution_match_kind") == "canonical"
+
+
 def get_work_by_short_name(short_name: str, conn: Connection) -> int | None:
     row = conn.execute(sa.select(works.c.id).where(works.c.short_name == short_name)).one_or_none()
     return row[0] if row else None
@@ -194,6 +262,8 @@ def link_character_to_original(
     Never demotes — a HIGH link is preserved across re-runs even if the
     wiki only supports MEDIUM the second time around.
     """
+    if has_reviewed_character_mapping(original_song_id, conn):
+        return "unchanged"
     existing = conn.execute(
         sa.select(original_song_characters.c.confidence).where(
             sa.and_(
@@ -259,6 +329,24 @@ def upsert_character_work(
     )
 
 
+def _merge_review_sources(previous: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    """Retain each source theme while refreshing evidence from repeated scrapes."""
+    sources: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for payload in (previous, incoming):
+        if not payload:
+            continue
+        entries = payload.get("wiki_sources") or [payload]
+        for entry in entries:
+            snapshot = {key: value for key, value in entry.items() if key != "wiki_sources"}
+            identity = (
+                snapshot.get("work_id"),
+                snapshot.get("japanese_title"),
+                snapshot.get("wiki_heading"),
+            )
+            sources[identity] = snapshot
+    return {**incoming, "wiki_sources": list(sources.values())}
+
+
 def create_review_character_mapping_task(
     *,
     title: str,
@@ -276,20 +364,32 @@ def create_review_character_mapping_task(
     Returns True if a new row was inserted, False if an open task already existed.
     """
     target_id = data.get("original_song_id")
+    data = _merge_review_sources({}, data)
     if target_id is not None:
+        # Serialize writers for one canonical original before finding its review.
+        if not dry_run:
+            conn.execute(
+                sa.select(original_songs.c.id)
+                .where(original_songs.c.id == int(target_id))
+                .with_for_update()
+            )
         existing = conn.execute(
-            sa.select(tasks.c.id).where(
+            sa.select(tasks.c.id, tasks.c.data).where(
                 sa.and_(
                     tasks.c.task_type == TaskType.REVIEW_CHARACTER_MAPPING,
-                    tasks.c.status == TaskStatus.OPEN,
+                    tasks.c.status.in_([TaskStatus.OPEN, TaskStatus.IN_PROGRESS]),
                     tasks.c.data["original_song_id"].as_integer() == int(target_id),
                 )
             )
         ).first()
         if existing:
             if not dry_run:
+                previous = (
+                    existing[1] if len(existing) > 1 and isinstance(existing[1], dict) else {}
+                )
+                merged = _merge_review_sources(previous, data)
                 conn.execute(
-                    tasks.update().where(tasks.c.id == existing[0]).values(title=title, data=data)
+                    tasks.update().where(tasks.c.id == existing[0]).values(title=title, data=merged)
                 )
             return False
 

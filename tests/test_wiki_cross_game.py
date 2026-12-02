@@ -104,6 +104,7 @@ async def test_character_only_enrichment_links_characters_without_changing_class
     engine = MagicMock()
     result = engine.connect.return_value.__enter__.return_value.execute.return_value
     result.first.return_value = None
+    engine.begin.return_value.__enter__.return_value.execute.return_value.first.return_value = None
     result.mappings.return_value.first.return_value = None
     monkeypatch.setattr(cli, "get_work_by_short_name", lambda *args: 1)
     monkeypatch.setattr(
@@ -172,6 +173,7 @@ async def test_unresolved_heading_characters_get_a_review_task(monkeypatch, head
     engine = MagicMock()
     result = engine.connect.return_value.__enter__.return_value.execute.return_value
     result.first.return_value = None
+    engine.begin.return_value.__enter__.return_value.execute.return_value.first.return_value = None
     result.mappings.return_value.first.return_value = None
     client = MagicMock()
     client.get_song_listing = AsyncMock(return_value={heading: "'''Test theme'''"})

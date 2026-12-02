@@ -37,6 +37,41 @@ The parser, matching, and review-task behavior are shared with HTTP mode.
 once the preview is satisfactory. Live writes commit per theme/task operation;
 a later browser failure does not roll back earlier committed themes.
 
+
+## Reviewing wiki enrichment tasks
+
+Run `uv run lotad tasks resolve <task-id>` for a wiki task. Missing-theme
+resolution offers separate paths:
+
+- **S — same game:** shows the existing Local ID / Name / Stage / Boss table.
+  Pick a displayed ID. For classified themes, choose **A** to apply wiki
+  stage/boss values, or **P** to preserve the canonical original's metadata
+  when the wiki theme is an arrangement of it.
+- **O — older game:** search stored Japanese/romanized titles, or use **B** to
+  browse games. Game browsing accepts a displayed choice or an abbreviation
+  such as UFO. Song results use page-local choice numbers, with 12 entries per
+  page and **N/P** navigation. **Q** returns to the previous menu. English title
+  search works only when that text exists in the stored title fields.
+
+Older-game eligibility uses canonical series order where both games have it,
+otherwise the same or an earlier release year. Same-year games are included
+when only years can be compared, since their release order is unknown. Unknown
+dates are excluded. Saving rechecks eligibility.
+
+Older-game matches always preserve the base original's stage/boss values.
+Same-game preservation uses the same canonical-mapping behavior. Enrichment
+reuses each source-game/title mapping without applying arrangement metadata or
+characters automatically; the queued character review is where the final
+character set is confirmed. Multiple source themes can map to one existing
+original without creating duplicate originals. One open/in-progress character
+review retains the evidence for all those sources.
+
+Character review shows each source and the current assignments. Confirming a
+selection replaces the original's character set with HIGH-confidence links;
+subsequent enrichment preserves that selection. Existing confirmed sets are not
+reopened by later mappings. Dismissing a task does not establish a confirmed
+mapping. Nothing is saved until the match/character confirmation is accepted.
+
 ---
 
 ## DROPPED_VIDEO

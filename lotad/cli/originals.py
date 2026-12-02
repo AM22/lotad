@@ -30,7 +30,10 @@ from lotad.ingestion.touhouwiki_parser import (
 from lotad.ingestion.wiki_enrichment import (
     create_fill_missing_info_task,
     create_review_character_mapping_task,
+    find_reviewed_original_song,
     get_work_by_short_name,
+    has_reviewed_character_mapping,
+    is_canonical_theme_match,
     link_character_to_original,
     list_originals_for_work,
     match_character_by_name,
@@ -451,12 +454,27 @@ async def _enrich_one_game(
             # or a heading with no theme below it.  Skip silently.
             continue
 
-        original_song_id = match_original_song(candidates, japanese_title)
-        if (
-            original_song_id is None
-            or parsed is None
-            or (parsed.stage is None and not parsed.character_only)
-        ):
+        with engine.connect() as conn:
+            original_song_id = find_reviewed_original_song(work_id, japanese_title, conn)
+            canonical_match = original_song_id is not None and is_canonical_theme_match(
+                work_id, japanese_title, original_song_id, conn
+            )
+        if canonical_match:
+            # Resolution already queued character review. Never overwrite the
+            # base theme's classification or auto-apply arrangement characters.
+            stats["themes_matched"] += 1
+            console.print(f"  [dim]keeping canonical match[/dim] {japanese_title!r}")
+            continue
+        needs_metadata_review = parsed is None or (
+            parsed.stage is None and not parsed.character_only
+        )
+        if original_song_id is not None and needs_metadata_review:
+            # Review explicitly accepted existing metadata for this special theme.
+            stats["themes_matched"] += 1
+            continue
+        if original_song_id is None:
+            original_song_id = match_original_song(candidates, japanese_title)
+        if original_song_id is None or parsed is None or needs_metadata_review:
             stats["themes_unmatched"] += 1
             console.print(
                 f"  [red]?[/red] {heading_line!r} — theme or stage metadata needs review: "
@@ -540,7 +558,7 @@ async def _enrich_one_game(
                     elif parsed.is_midboss and not dry_run:
                         upsert_character_work(character_id, work_id, AppearanceType.MIDBOSS, conn)
 
-            if unresolved_names:
+            if unresolved_names and not has_reviewed_character_mapping(original_song_id, conn):
                 inserted = create_review_character_mapping_task(
                     title=(
                         f"Resolve wiki characters for {japanese_title!r} ({game.works_short_name})"
@@ -627,6 +645,10 @@ async def _link_spell_card_owners(
     spell-card owners resolve cleanly: midbosses without spell cards (Lily
     White, Daiyousei, etc.) won't appear via the API and need manual review.
     """
+    with engine.connect() as conn:
+        if has_reviewed_character_mapping(original_song_id, conn):
+            console.print(f"  [dim]keeping reviewed characters[/dim] {japanese_title!r}")
+            return
     cache_key = (stage, is_phantasm)
     stage_label = "Phantasm" if is_phantasm else "Extra" if stage == 7 else f"stage {stage}"
     if cache_key not in cache:
