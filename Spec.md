@@ -719,12 +719,13 @@ Each bullet below corresponds to roughly one implementable unit of work (think: 
 
 **Remaining character-mapper scope** *(not implemented by wiki enrichment)*
 
-- [ ] Implement `lotad/agents/character_mapper.py` — `CharacterMapper.populate_all()` iterates all `original_songs`, maps each to characters via rules + LLM fallback
-- [ ] Boss theme rule: `original_songs.is_boss = true` → look up the character whose `character_works` entry has `appearance_type = BOSS` and `work_id` matches — auto-assign with `confidence = HIGH`
-- [ ] Stage theme rule: stage theme (non-boss, not extra stage) → look up characters on that stage across all appearances — assign all with `confidence = MEDIUM`; surface `REVIEW_CHARACTER_MAPPING` task *(note: `is_extra_stage` column was dropped in migration 0006; extra stage is now encoded as `stage = 7`)*
-- [ ] LLM fallback: for ambiguous or unnamed songs (e.g. staff roll themes, menu music), call Claude API with the song name + game name and a list of characters from that game; assign with `confidence = LOW`; always surface task
-- [ ] Extra-stage and final boss handling: assign both stage theme and boss theme characters when applicable (e.g. Last Remote → Sanae + Koishi)
-- [ ] Hifuu CD tracks: default-assign Maribel + Renko unless name strongly implies a specific character
+- [ ] **Deferred / P2:** Implement `lotad/agents/character_mapper.py` — `CharacterMapper.populate_all()` iterates all `original_songs`, maps each to characters via rules + LLM fallback
+- [ ] **Deferred / P2:** Boss theme rule: `original_songs.is_boss = true` → look up the character whose `character_works` entry has `appearance_type = BOSS` and `work_id` matches — auto-assign with `confidence = HIGH`
+- [ ] **Deferred / P2:** Stage theme rule: stage theme (non-boss, not extra stage) → look up characters on that stage across all appearances — assign all with `confidence = MEDIUM`; surface `REVIEW_CHARACTER_MAPPING` task *(note: `is_extra_stage` column was dropped in migration 0006; extra stage is now encoded as `stage = 7`)*
+- [ ] **Deferred / P2:** LLM fallback: for ambiguous or unnamed songs (e.g. staff roll themes, menu music), call Claude API with the song name + game name and a list of characters from that game; assign with `confidence = LOW`; always surface task
+- [ ] **Deferred / P2:** Extra-stage and final boss handling: assign both stage theme and boss theme characters when applicable (e.g. Last Remote → Sanae + Koishi)
+- [ ] **Deferred / P2:** Hifuu CD tracks: default-assign Maribel + Renko unless name strongly implies a specific character
+- [ ] **Deferred / P2:** Explore the feasibility and necessity of character mapping for decimal games, such as Double Spoiler and Impossible Spell Card; assess source coverage and whether theme-to-character associations are meaningful before implementing support.
 - [ ] Original composition songs (`is_original_composition = true`): assign characters via `song_characters` join instead of `original_song_characters` (requirement 6.8)
 
 **Normalization metrics**
