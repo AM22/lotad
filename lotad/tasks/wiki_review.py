@@ -17,6 +17,7 @@ from lotad.db.models import (
     original_song_characters,
     original_songs,
     tasks,
+    works,
 )
 from lotad.ingestion.wiki_enrichment import (
     create_review_character_mapping_task,
@@ -72,6 +73,44 @@ def list_work_originals(conn: Connection, work_id: int) -> list[dict[str, Any]]:
         )
         .mappings()
         .all()
+    ]
+
+
+def is_older_game(candidate: dict[str, Any], source: dict[str, Any]) -> bool:
+    """Prefer series order; use strict release-year ordering across series.
+
+    Unknown dates and ambiguous same-year cross-series releases are excluded.
+    """
+    if candidate["id"] == source["id"] or candidate["media_type"] != "GAME":
+        return False
+    if source["media_type"] != "GAME":
+        return False
+    if candidate["canonical_order"] is not None and source["canonical_order"] is not None:
+        return candidate["canonical_order"] < source["canonical_order"]
+    return (
+        candidate["release_year"] is not None
+        and source["release_year"] is not None
+        and candidate["release_year"] < source["release_year"]
+    )
+
+
+def list_older_game_originals(conn: Connection, work_id: int) -> list[dict[str, Any]]:
+    catalog = {row["id"]: dict(row) for row in conn.execute(sa.select(works)).mappings()}
+    source = catalog.get(work_id)
+    if source is None:
+        raise ValueError("The task's work no longer exists")
+    older = {key: value for key, value in catalog.items() if is_older_game(value, source)}
+    return [
+        {
+            **dict(row),
+            "work_name": older[row["work_id"]]["name"],
+            "work_short_name": older[row["work_id"]]["short_name"],
+        }
+        for row in conn.execute(
+            sa.select(original_songs)
+            .where(original_songs.c.work_id.in_(older))
+            .order_by(original_songs.c.name, original_songs.c.id)
+        ).mappings()
     ]
 
 
@@ -151,14 +190,29 @@ def resolve_character_mapping(conn: Connection, task_id: int, character_ids: lis
     _finish_task(conn, task_id, data)
 
 
-def resolve_missing_theme(conn: Connection, task_id: int, original_song_id: int) -> None:
+def resolve_missing_theme(
+    conn: Connection,
+    task_id: int,
+    original_song_id: int,
+    *,
+    canonical: bool = False,
+) -> None:
     """Apply a manually selected wiki-to-catalog match and queue character review."""
     data = _get_wiki_task(conn, task_id, TaskType.FILL_MISSING_INFO)
     original = get_original(conn, original_song_id)
-    if original is None or original["work_id"] != data.get("work_id"):
-        raise ValueError("Select an original from the task's work")
+    if original is None:
+        raise ValueError("The selected original no longer exists")
+    if original["work_id"] != data.get("work_id"):
+        if not canonical:
+            raise ValueError("Select an original from the task's work or use canonical matching")
+        eligible = list_older_game_originals(conn, data["work_id"])
+        if original_song_id not in {row["id"] for row in eligible}:
+            raise ValueError("Select an original from a verifiably older game")
     stage, is_boss = data.get("stage"), data.get("is_boss")
-    if (
+    if canonical:
+        data["resolution_preserved_metadata"] = True
+        data["resolution_match_kind"] = "canonical"
+    elif (
         data.get("metadata_needs_review") is True or data.get("character_only") is True
     ) and stage is None:
         # The wizard previews keeping classification for special source categories.

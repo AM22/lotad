@@ -33,6 +33,7 @@ from lotad.ingestion.wiki_enrichment import (
     find_reviewed_original_song,
     get_work_by_short_name,
     has_reviewed_character_mapping,
+    is_canonical_theme_match,
     link_character_to_original,
     list_originals_for_work,
     match_character_by_name,
@@ -455,6 +456,15 @@ async def _enrich_one_game(
 
         with engine.connect() as conn:
             original_song_id = find_reviewed_original_song(work_id, japanese_title, conn)
+            canonical_match = original_song_id is not None and is_canonical_theme_match(
+                work_id, japanese_title, original_song_id, conn
+            )
+        if canonical_match:
+            # Resolution already queued character review. Never overwrite the
+            # base theme's classification or auto-apply arrangement characters.
+            stats["themes_matched"] += 1
+            console.print(f"  [dim]keeping canonical match[/dim] {japanese_title!r}")
+            continue
         needs_metadata_review = parsed is None or (
             parsed.stage is None and not parsed.character_only
         )

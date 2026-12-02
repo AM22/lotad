@@ -172,7 +172,7 @@ def test_resolve_missing_theme_saves_match_and_queues_review(engine):
 
 @pytest.mark.parametrize("original_id", [30, 999])
 def test_resolve_missing_theme_rejects_wrong_work_or_missing_original(engine, original_id):
-    with pytest.raises(ValueError, match="task's work"), engine.begin() as conn:
+    with pytest.raises(ValueError, match="task's work|no longer exists"), engine.begin() as conn:
         wiki_review.resolve_missing_theme(conn, 2, original_id)
     assert _task(engine, 2)["status"] == TaskStatus.OPEN
 
@@ -208,7 +208,7 @@ def test_tasks_resolve_character_wizard_reprompts_invalid_selection(engine):
 
 @pytest.mark.parametrize("confirm,status", [("y", TaskStatus.RESOLVED), ("n", TaskStatus.OPEN)])
 def test_tasks_resolve_missing_theme_wizard_requires_confirmation(engine, confirm, status):
-    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input=f"m\n20\n{confirm}\n")
+    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input=f"s\n20\na\n{confirm}\n")
     assert result.exit_code == 0, result.output
     assert _task(engine, 2)["status"] == status
 
@@ -319,9 +319,9 @@ async def test_special_theme_review_keeps_metadata_and_is_reused(engine):
     )
     with engine.begin() as conn:
         conn.execute(models.tasks.update().where(models.tasks.c.id == 2).values(data=data))
-    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input="M\n10\ny\n")
+    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input="S\n10\ny\n")
     assert result.exit_code == 0, result.output
-    assert "keep existing" in result.output
+    assert "keep existing" in " ".join(result.output.split())
     assert "Eirin Yagokoro, Kaguya Houraisan" in result.output
     assert "Embodiment_of_Scarlet_Devil/Music" in result.output
     assert _task(engine, 2)["data"]["resolution_preserved_metadata"]
@@ -358,10 +358,10 @@ async def test_versus_manual_match_preserves_classification_and_reuses_character
                 is_boss=True,
             )
         )
-    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input="M\n20\ny\n")
+    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input="S\n20\ny\n")
     assert result.exit_code == 0, result.output
     assert "character association only" in result.output
-    assert "keep existing" in result.output
+    assert "keep existing" in " ".join(result.output.split())
     with engine.connect() as conn:
         original = wiki_review.get_original(conn, 20)
         assert original["stage"] == 5 and original["is_boss"] is True
@@ -409,3 +409,261 @@ async def test_reviewed_character_set_does_not_reopen_for_unresolved_heading(eng
     with engine.connect() as conn:
         assert [r["id"] for r in wiki_review.list_original_characters(conn, 10)] == [1]
         assert conn.execute(sa.select(sa.func.count()).select_from(models.tasks)).scalar_one() == 2
+
+
+def _prepare_older_original(engine):
+    with engine.begin() as conn:
+        conn.execute(
+            models.works.update()
+            .where(models.works.c.id == 1)
+            .values(
+                canonical_order=6,
+                release_year=2002,
+            )
+        )
+        conn.execute(
+            models.works.update()
+            .where(models.works.c.id == 2)
+            .values(
+                name="Story of Eastern Wonderland",
+                short_name="SoEW",
+                canonical_order=2,
+                release_year=1997,
+            )
+        )
+        conn.execute(
+            models.original_songs.update()
+            .where(models.original_songs.c.id == 30)
+            .values(
+                name="古い曲",
+                name_romanized="Old melody",
+                stage=7,
+                is_boss=True,
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    "source_order,target_order,source_year,target_year,expected",
+    [
+        (19, 12, 2023, 2009, True),
+        (12, 19, 2009, 2023, False),
+        (8, 7.5, 2004, 2004, True),
+        (7.5, 8, 2004, 2004, False),
+        (19, None, 2023, 2001, True),
+        (None, 6, 2001, 2002, False),
+        (None, None, 2001, 2000, True),
+        (None, None, 2001, 2001, False),
+        (None, None, None, 2000, False),
+        (None, None, 2001, None, False),
+    ],
+)
+def test_older_game_eligibility(source_order, target_order, source_year, target_year, expected):
+    source = dict(id=1, media_type="GAME", canonical_order=source_order, release_year=source_year)
+    target = dict(id=2, media_type="GAME", canonical_order=target_order, release_year=target_year)
+    assert wiki_review.is_older_game(target, source) is expected
+    assert not wiki_review.is_older_game(source, source)
+    target["media_type"] = "MUSIC_CD"
+    assert not wiki_review.is_older_game(target, source)
+
+
+@pytest.mark.parametrize("selection", ["Old melody\n1", "古い\n1", "B\nSoEW\n1"])
+@pytest.mark.parametrize("confirm", ["y", "n"])
+def test_older_picker_search_browse_and_confirmation(engine, selection, confirm):
+    _prepare_older_original(engine)
+    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input=f"O\n{selection}\n{confirm}\n")
+    assert result.exit_code == 0, result.output
+    assert "SoEW" in result.output
+    assert "keep existing stage=7" in result.output
+    task = _task(engine, 2)
+    assert task["status"] == (TaskStatus.RESOLVED if confirm == "y" else TaskStatus.OPEN)
+    if confirm == "y":
+        assert task["data"]["resolved_original_song_id"] == 30
+        assert task["data"]["resolution_match_kind"] == "canonical"
+        with engine.connect() as conn:
+            assert find_reviewed_original_song(1, "Alternate wiki title", conn) == 30
+    with engine.connect() as conn:
+        original = wiki_review.get_original(conn, 30)
+        assert original["stage"] == 7 and original["is_boss"] is True
+
+
+def test_same_game_preserve_branch(engine):
+    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input="S\n10\nP\ny\n")
+    assert result.exit_code == 0, result.output
+    assert _task(engine, 2)["data"]["resolution_match_kind"] == "canonical"
+    with engine.connect() as conn:
+        assert wiki_review.get_original(conn, 10)["stage"] == 2
+
+
+def test_older_picker_unknown_search_and_back_do_not_write(engine):
+    _prepare_older_original(engine)
+    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input="O\nmissing melody\nQ\nQ\n")
+    assert result.exit_code == 0, result.output
+    assert "No matches" in result.output
+    assert _task(engine, 2)["status"] == TaskStatus.OPEN
+
+
+def test_older_picker_paginates_without_database_ids(engine):
+    _prepare_older_original(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            models.original_songs.insert(),
+            [
+                dict(id=100 + i, name=f"Test {i:02}", name_romanized=f"Melody {i:02}", work_id=2)
+                for i in range(15)
+            ],
+        )
+    result = CliRunner().invoke(tasks_cli, ["resolve", "2"], input="O\nMelody\n99\nN\nP\nN\n2\ny\n")
+    assert result.exit_code == 0, result.output
+    assert "page 2/2" in result.output
+    assert "Select a displayed choice" in result.output
+    assert _task(engine, 2)["data"]["resolved_original_song_id"] == 113
+
+
+def test_canonical_save_rejects_future_and_ambiguous_games(engine):
+    # Existing fixture's target has no chronology; display and save both exclude it.
+    with engine.connect() as conn:
+        assert wiki_review.list_older_game_originals(conn, 1) == []
+    with pytest.raises(ValueError, match="verifiably older"), engine.begin() as conn:
+        wiki_review.resolve_missing_theme(conn, 2, 30, canonical=True)
+    _prepare_older_original(engine)
+    with engine.begin() as conn:
+        conn.execute(models.works.update().where(models.works.c.id == 2).values(canonical_order=20))
+    with pytest.raises(ValueError, match="verifiably older"), engine.begin() as conn:
+        wiki_review.resolve_missing_theme(conn, 2, 30, canonical=True)
+    assert _task(engine, 2)["status"] == TaskStatus.OPEN
+
+
+@pytest.mark.parametrize("in_progress", [False, True])
+async def test_two_arrangements_share_original_and_review_without_losing_sources(
+    engine, in_progress
+):
+    _prepare_older_original(engine)
+    first = dict(_task(engine, 2)["data"])
+    second = {**first, "japanese_title": "Second arrangement", "wiki_heading": "Stage 6 boss theme"}
+    with engine.begin() as conn:
+        conn.execute(
+            models.tasks.insert().values(
+                id=100, task_type=TaskType.FILL_MISSING_INFO, title="Second match", data=second
+            )
+        )
+        wiki_review.resolve_missing_theme(conn, 2, 30, canonical=True)
+    with engine.begin() as conn:
+        review = (
+            conn.execute(
+                sa.select(models.tasks).where(
+                    models.tasks.c.task_type == TaskType.REVIEW_CHARACTER_MAPPING,
+                    models.tasks.c.data["original_song_id"].as_integer() == 30,
+                )
+            )
+            .mappings()
+            .one()
+        )
+        if in_progress:
+            conn.execute(
+                models.tasks.update()
+                .where(models.tasks.c.id == review["id"])
+                .values(status=TaskStatus.IN_PROGRESS)
+            )
+        wiki_review.resolve_missing_theme(conn, 100, 30, canonical=True)
+    with engine.connect() as conn:
+        reviews = (
+            conn.execute(
+                sa.select(models.tasks).where(
+                    models.tasks.c.task_type == TaskType.REVIEW_CHARACTER_MAPPING,
+                    models.tasks.c.data["original_song_id"].as_integer() == 30,
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert len(reviews) == 1
+        sources = reviews[0]["data"]["wiki_sources"]
+        assert {source["japanese_title"] for source in sources} == {
+            "Alternate wiki title",
+            "Second arrangement",
+        }
+        assert find_reviewed_original_song(1, "Alternate wiki title", conn) == 30
+        assert find_reviewed_original_song(1, "Second arrangement", conn) == 30
+    display = CliRunner().invoke(tasks_cli, ["resolve", str(review["id"])], input="Q\n")
+    assert "Alternate wiki title" in display.output and "Second arrangement" in display.output
+    with engine.begin() as conn:
+        wiki_review.resolve_character_mapping(conn, review["id"], [1, 1])
+    client = MagicMock()
+    client.get_song_listing = AsyncMock(
+        return_value={
+            "Stage 5 boss - Sakuya Izayoi's theme": "'''Alternate wiki title'''",
+            "Stage 6 theme": "'''Second arrangement'''",
+        }
+    )
+    stats = await originals_cli._enrich_one_game(
+        client=client,
+        game=GAMES_BY_SHORT_NAME["EoSD"],
+        engine=engine,
+        dry_run=False,
+        no_spell_cards=False,
+    )
+    assert stats["themes_matched"] == 2
+    assert (
+        stats["stage_updates"] == stats["is_boss_updates"] == stats["tasks_review_character"] == 0
+    )
+    client.get_spell_card_owners.assert_not_called()
+    with engine.connect() as conn:
+        original = wiki_review.get_original(conn, 30)
+        assert original["stage"] == 7 and original["is_boss"] is True
+        assert [row["id"] for row in wiki_review.list_original_characters(conn, 30)] == [1]
+        assert (
+            conn.execute(sa.select(sa.func.count()).select_from(models.original_songs)).scalar_one()
+            == 3
+        )
+
+
+def test_canonical_resolution_rolls_back_mapping_and_review_on_failure(engine, monkeypatch):
+    _prepare_older_original(engine)
+
+    def fail(*args):
+        raise RuntimeError("finish failed")
+
+    monkeypatch.setattr(wiki_review, "_finish_task", fail)
+    with pytest.raises(RuntimeError, match="finish failed"), engine.begin() as conn:
+        wiki_review.resolve_missing_theme(conn, 2, 30, canonical=True)
+    assert _task(engine, 2)["status"] == TaskStatus.OPEN
+    with engine.connect() as conn:
+        assert conn.execute(sa.select(sa.func.count()).select_from(models.tasks)).scalar_one() == 2
+        assert find_reviewed_original_song(1, "Alternate wiki title", conn) is None
+
+
+def test_review_source_refresh_keeps_other_sources(engine):
+    from lotad.ingestion.wiki_enrichment import create_review_character_mapping_task
+
+    with engine.begin() as conn:
+        for title, owners in [("First", ["A"]), ("Second", ["B"]), ("First", ["A", "C"])]:
+            create_review_character_mapping_task(
+                title="Review",
+                data={
+                    "source": "touhouwiki_enrich",
+                    "original_song_id": 20,
+                    "work_id": 1,
+                    "japanese_title": title,
+                    "spell_card_owners": owners,
+                },
+                conn=conn,
+            )
+    with engine.connect() as conn:
+        reviews = (
+            conn.execute(
+                sa.select(models.tasks.c.data).where(
+                    models.tasks.c.task_type == TaskType.REVIEW_CHARACTER_MAPPING,
+                    models.tasks.c.data["original_song_id"].as_integer() == 20,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(reviews) == 1
+        assert {
+            s["japanese_title"]: s["spell_card_owners"] for s in reviews[0]["wiki_sources"]
+        } == {
+            "First": ["A", "C"],
+            "Second": ["B"],
+        }

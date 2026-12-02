@@ -9,10 +9,16 @@ from rich.table import Table
 
 from lotad.cli.tasks._shared import _get_data, console
 from lotad.db.session import get_engine
+from lotad.ingestion.touhouwiki_parser import normalize_japanese_title
 from lotad.tasks import manager, wiki_review
 
 
 def _show_source(data: dict[str, Any]) -> None:
+    if data.get("wiki_sources"):
+        for index, source in enumerate(data["wiki_sources"], 1):
+            console.print(f"Source {index} — {source.get('work_short_name', '?')}", markup=False)
+            _show_source(source)
+        return
     console.print(f"Wiki theme: {data.get('japanese_title', '?')}", markup=False)
     console.print(f"Heading: {data.get('wiki_heading', '?')}", markup=False)
     if data.get("wiki_slug"):
@@ -124,6 +130,107 @@ def _resolve_wiki_character_mapping(task_id: int, ctx: dict[str, Any]) -> None:
     )
 
 
+def _pick_page(
+    rows: list[dict[str, Any]],
+    *,
+    title: str,
+    games: bool = False,
+) -> dict[str, Any] | None:
+    """Use page-local choice numbers, never require database IDs."""
+    if not rows:
+        console.print("No matches. Try another search or browse by game.")
+        return None
+    page = 0
+    size = 12
+    while True:
+        visible = rows[page * size : (page + 1) * size]
+        table = Table(title=f"{title} — page {page + 1}/{(len(rows) + size - 1) // size}")
+        for column in (
+            ("Choice", "Game", "Name") if games else ("Choice", "Name", "Romanized", "Game")
+        ):
+            table.add_column(column)
+        for number, row in enumerate(visible, 1):
+            if games:
+                table.add_row(str(number), row["work_short_name"] or "", row["work_name"])
+            else:
+                table.add_row(
+                    str(number),
+                    row["name"],
+                    row["name_romanized"] or "",
+                    row["work_short_name"] or row["work_name"],
+                )
+        console.print(table)
+        prompt = "Choose a number, N next, P previous, Q back"
+        if games:
+            prompt += ", or a game abbreviation (e.g. UFO)"
+        choice = click.prompt(prompt).strip()
+        if choice.upper() == "Q":
+            return None
+        if choice.upper() == "N":
+            if (page + 1) * size < len(rows):
+                page += 1
+            else:
+                console.print("Already on the last page.")
+            continue
+        if choice.upper() == "P":
+            if page > 0:
+                page -= 1
+            else:
+                console.print("Already on the first page.")
+            continue
+        if games:
+            matches = [
+                row
+                for row in rows
+                if (row["work_short_name"] or "").casefold() == choice.casefold()
+            ]
+            if len(matches) == 1:
+                return matches[0]
+        if choice.isdigit() and 1 <= int(choice) <= len(visible):
+            return visible[int(choice) - 1]
+        console.print("Select a displayed choice or a navigation command.")
+
+
+def _pick_older_original(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    console.print(
+        "Older games use series order, or release year across series. "
+        "Unknown dates and ambiguous same-year releases are excluded."
+    )
+    if not rows:
+        console.print("No originals from verifiably older games are available.")
+        return None
+    while True:
+        query = click.prompt("Search a stored title, B browse by game, or Q back").strip()
+        if query.upper() == "Q":
+            return None
+        if query.upper() == "B":
+            games = {row["work_id"]: row for row in rows}
+            game = _pick_page(
+                sorted(games.values(), key=lambda row: row["work_name"]),
+                title="Older games",
+                games=True,
+            )
+            if game is None:
+                continue
+            choices = [row for row in rows if row["work_id"] == game["work_id"]]
+            selected = _pick_page(choices, title=f"Originals in {game['work_short_name']}")
+        else:
+            query = normalize_japanese_title(query).casefold()
+            if not query:
+                continue
+            choices = [
+                row
+                for row in rows
+                if any(
+                    query in normalize_japanese_title(row[key] or "").casefold()
+                    for key in ("name", "name_romanized")
+                )
+            ]
+            selected = _pick_page(choices, title="Matching originals")
+        if selected is not None:
+            return selected
+
+
 def _resolve_wiki_missing_theme(task_id: int, ctx: dict[str, Any]) -> None:
     data = _get_data(ctx["task"])
     work_id = data.get("work_id")
@@ -131,60 +238,97 @@ def _resolve_wiki_missing_theme(task_id: int, ctx: dict[str, Any]) -> None:
         raise click.ClickException("This task has no work ID")
     engine = get_engine()
     _show_source(data)
-    with engine.connect() as conn:
-        originals = wiki_review.list_work_originals(conn, work_id)
-    table = Table(title=f"Originals in {data.get('work_short_name', work_id)}")
-    for column in ("Local ID", "Name", "Stage", "Boss"):
-        table.add_column(column)
-    for row in originals:
-        table.add_row(str(row["id"]), row["name"], str(row["stage"]), str(row["is_boss"]))
-    console.print(table)
-    console.print(
-        "If the theme is absent from the catalog, backfill the original before resolving."
-    )
-    console.print("[M] Match an existing original  [D] Dismiss  [Q] Quit")
-    choice = click.prompt(
-        "Choice", type=click.Choice(["M", "D", "Q"], case_sensitive=False), default="Q"
-    ).upper()
-    if choice == "Q":
-        return
-    if choice == "D":
-        with engine.begin() as conn:
-            manager.dismiss_task(conn, task_id)
-        return
-    if not originals:
-        console.print("[yellow]No originals are available for this work; task left open.[/yellow]")
-        return
-    selected = click.prompt(
-        "Local original song ID", type=click.Choice([str(row["id"]) for row in originals])
-    )
-    original = next(row for row in originals if row["id"] == int(selected))
-    if (
-        data.get("metadata_needs_review") is True or data.get("character_only") is True
-    ) and data.get("stage") is None:
-        classification = (
-            "Source provides a character association only"
-            if data.get("character_only")
-            else "Source stage classification is unavailable"
+    while True:
+        console.print(
+            "[S] Pick original (same game)  [O] Pick original (older game)  [D] Dismiss  [Q] Quit"
         )
-        metadata_preview = (
-            f"{classification}; keep existing "
-            f"stage={original['stage']} and is_boss={original['is_boss']}."
+        choice = click.prompt(
+            "Choice", type=click.Choice(["S", "O", "D", "Q"], case_sensitive=False), default="Q"
+        ).upper()
+        if choice == "Q":
+            return
+        if choice == "D":
+            with engine.begin() as conn:
+                manager.dismiss_task(conn, task_id)
+            return
+        canonical = choice == "O"
+        if canonical:
+            with engine.connect() as conn:
+                older = wiki_review.list_older_game_originals(conn, work_id)
+            original = _pick_older_original(older)
+            if original is None:
+                continue
+        else:
+            with engine.connect() as conn:
+                originals = wiki_review.list_work_originals(conn, work_id)
+            table = Table(title=f"Originals in {data.get('work_short_name', work_id)}")
+            for column in ("Local ID", "Name", "Stage", "Boss"):
+                table.add_column(column)
+            for row in originals:
+                table.add_row(str(row["id"]), row["name"], str(row["stage"]), str(row["is_boss"]))
+            console.print(table)
+            if not originals:
+                console.print(
+                    "No originals are available for this game. "
+                    "Backfill the catalog or choose an older game."
+                )
+                continue
+            selected = click.prompt(
+                "Local original song ID (shown above), or Q back",
+                type=click.Choice(
+                    [str(row["id"]) for row in originals] + ["Q"], case_sensitive=False
+                ),
+            )
+            if selected.upper() == "Q":
+                continue
+            original = next(row for row in originals if row["id"] == int(selected))
+            # Missing classification already preserves metadata. Otherwise make
+            # arrangements of a same-game original an explicit choice too.
+            if data.get("stage") is not None:
+                console.print(
+                    "[A] Apply wiki stage/boss metadata  "
+                    "[P] Preserve original metadata (arrangement)"
+                )
+                canonical = (
+                    click.prompt(
+                        "Metadata", type=click.Choice(["A", "P"], case_sensitive=False), default="A"
+                    ).upper()
+                    == "P"
+                )
+        preserve = canonical or (
+            (data.get("metadata_needs_review") is True or data.get("character_only") is True)
+            and data.get("stage") is None
         )
-    else:
-        metadata_preview = f"Set stage={data.get('stage')} and is_boss={data.get('is_boss')}."
-    console.print(
-        f"Match to {original['name']!r}. {metadata_preview} "
-        "Character review will be queued unless already confirmed.",
-        markup=False,
-    )
-    if not click.confirm("Save this match and resolve the task?", default=False):
+        if preserve:
+            classification = (
+                "Canonical mapping"
+                if canonical
+                else "Source provides a character association only"
+                if data.get("character_only")
+                else "Source stage classification is unavailable"
+            )
+            metadata_preview = (
+                f"{classification}; keep existing stage={original['stage']} "
+                f"and is_boss={original['is_boss']}."
+            )
+        else:
+            metadata_preview = f"Set stage={data.get('stage')} and is_boss={data.get('is_boss')}."
+        console.print(
+            f"Match to {original['name']!r} "
+            f"({original.get('work_short_name') or data.get('work_short_name', work_id)}). "
+            f"{metadata_preview} Character review will be queued unless already confirmed.",
+            markup=False,
+        )
+        if not click.confirm("Save this match and resolve the task?", default=False):
+            return
+        try:
+            with engine.begin() as conn:
+                wiki_review.resolve_missing_theme(
+                    conn, task_id, original["id"], canonical=canonical
+                )
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from None
+        console.print(
+            f"[green]Task #{task_id} resolved. Wiki enrichment will reuse this match.[/green]"
+        )
         return
-    try:
-        with engine.begin() as conn:
-            wiki_review.resolve_missing_theme(conn, task_id, int(selected))
-    except ValueError as exc:
-        raise click.ClickException(str(exc)) from None
-    console.print(
-        f"[green]Task #{task_id} resolved. Wiki enrichment will reuse this match.[/green]"
-    )
