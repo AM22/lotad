@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from datetime import UTC, datetime
 
@@ -15,7 +14,6 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, T
 from lotad.config import get_settings
 from lotad.db.models import AppearanceType, ConfidenceLevel, TaskStatus, TaskType, tasks
 from lotad.db.session import get_engine
-from lotad.ingestion.book_backfill import find_book_originals, repair_book_works
 from lotad.ingestion.mappers import (
     link_original_song_characters,
     link_song_originals,
@@ -23,6 +21,7 @@ from lotad.ingestion.mappers import (
     upsert_original_song,
 )
 from lotad.ingestion.touhoudb_client import TouhouDBClient
+from lotad.ingestion.touhoudb_ids import U2_AKIYAMA_ARTIST_ID, ZUN_ARTIST_ID
 from lotad.ingestion.touhoudb_models import SongDetail
 from lotad.ingestion.touhouwiki_client import TouhouWikiClient
 from lotad.ingestion.touhouwiki_parser import (
@@ -48,29 +47,10 @@ from lotad.ingestion.wiki_game_slugs import GAMES, GAMES_BY_SHORT_NAME, GAMES_BY
 console = Console()
 logger = logging.getLogger(__name__)
 
-# TouhouDB artist IDs for original song composers
-_ZUN_ARTIST_ID = 1
-_U2_AKIYAMA_ARTIST_ID = 45
-
 
 @click.group()
 def originals() -> None:
     """Manage original ZUN songs in LOTAD."""
-
-
-@originals.command("backfill-book-works")
-@click.option("--apply", is_flag=True, help="Apply the repair; otherwise print a preview.")
-def backfill_book_works(apply: bool) -> None:
-    """Repair book soundtrack identities while preserving reviewed song metadata."""
-    asyncio.run(_run_book_work_backfill(apply=apply))
-
-
-async def _run_book_work_backfill(*, apply: bool) -> None:
-    async with TouhouDBClient.from_settings(get_settings()) as client:
-        sources = await find_book_originals(client)
-    with get_engine().begin() as conn:
-        report = repair_book_works(conn, sources, apply=apply)
-    console.print(json.dumps(report, ensure_ascii=False, indent=2), markup=False)
 
 
 @originals.command("scrape")
@@ -119,12 +99,12 @@ async def _run_scrape(*, dry_run: bool, limit: int | None, song_ids: tuple[int, 
             # Explicit IDs are operator-reviewed sources, not every Arrangement credited to ZUN.
             all_songs = [await client.get_song(sid) for sid in dict.fromkeys(song_ids)]
         else:
-            console.print(f"Fetching Original songs by ZUN (artist_id={_ZUN_ARTIST_ID})…")
-            zun_songs = await client.get_songs_by_artist(_ZUN_ARTIST_ID)
+            console.print(f"Fetching Original songs by ZUN (artist_id={ZUN_ARTIST_ID})…")
+            zun_songs = await client.get_songs_by_artist(ZUN_ARTIST_ID)
             console.print(
-                f"Fetching Original songs by U2 Akiyama (artist_id={_U2_AKIYAMA_ARTIST_ID})…"
+                f"Fetching Original songs by U2 Akiyama (artist_id={U2_AKIYAMA_ARTIST_ID})…"
             )
-            u2_songs = await client.get_songs_by_artist(_U2_AKIYAMA_ARTIST_ID)
+            u2_songs = await client.get_songs_by_artist(U2_AKIYAMA_ARTIST_ID)
             all_songs = list({s.id: s for s in [*zun_songs, *u2_songs]}.values())
     if limit is not None:
         all_songs = all_songs[:limit]

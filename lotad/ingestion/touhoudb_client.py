@@ -29,6 +29,7 @@ from lotad.ingestion.http_client import (
     build_async_client,
     is_retryable,
 )
+from lotad.ingestion.touhoudb_ids import U2_AKIYAMA_ARTIST_ID, ZUN_ARTIST_ID
 from lotad.ingestion.touhoudb_models import (
     AlbumDetail,
     AlbumDetailList,
@@ -75,8 +76,6 @@ _TOUHOUDB_SONG_RE = re.compile(r"touhoudb\.com/S/(\d+)", re.IGNORECASE)
 # as their originalVersionId, so the chain resolution treats their direct parent as a
 # co-original rather than collapsing everything to this one leaf.
 _EASTERN_STORY_TOUHOUDB_ID = 2445
-# Stable TouhouDB identities; name matching would accept aliases or unrelated artists.
-_OFFICIAL_THEME_ARRANGER_IDS = {1, 45}  # ZUN and U2 Akiyama
 
 
 def _is_official_theme_arrangement(detail: SongDetail) -> bool:
@@ -91,7 +90,7 @@ def _is_official_theme_arrangement(detail: SongDetail) -> bool:
             and credit.role_list == ["Default"]
         ]
     return bool(arrangers) and all(
-        credit.artist is not None and credit.artist.id in _OFFICIAL_THEME_ARRANGER_IDS
+        credit.artist is not None and credit.artist.id in {ZUN_ARTIST_ID, U2_AKIYAMA_ARTIST_ID}
         for credit in arrangers
     )
 

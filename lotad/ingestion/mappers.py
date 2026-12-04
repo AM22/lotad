@@ -21,6 +21,9 @@ from __future__ import annotations
 
 import difflib
 import logging
+import re
+import unicodedata
+from collections.abc import Sequence
 from datetime import date
 from typing import Any
 
@@ -594,6 +597,54 @@ _DISC_TYPE_TO_MEDIA_TYPE: dict[str, MediaType] = {
     "other": MediaType.MUSIC_CD,
 }
 
+# EPs/Singles do not establish media type, so require stronger title evidence than year matching.
+_EP_TITLE_MATCH_THRESHOLD = 0.8
+
+
+def _normalize_work_name(name: str) -> str:
+    normalized = unicodedata.normalize("NFKC", name).casefold()
+    return re.sub(r"[\W_]+", " ", normalized).strip()
+
+
+def _match_ep_work(album: AlbumSummary, candidates: Sequence[Any]) -> int | None:
+    names = {
+        _normalize_work_name(name)
+        for name in [album.name, album.defaultName, *album.additionalNames.split(",")]
+        if name
+    }
+    year = album.releaseDate.year if album.releaseDate else None
+    ranked: list[tuple[tuple[float, int, bool], int]] = []
+    for work in candidates:
+        if work.media_type not in {MediaType.BOOK, MediaType.MUSIC_CD}:
+            continue
+        title = _normalize_work_name(work.name)
+        if not title:
+            continue
+        # Japanese prefixes and edition suffixes often surround the English book title.
+        contained = any(f" {title} " in f" {name} " for name in names)
+        similarity = max(
+            (difflib.SequenceMatcher(None, title, name).ratio() for name in names), default=0.0
+        )
+        score = 1.0 if contained else similarity
+        if score >= _EP_TITLE_MATCH_THRESHOLD:
+            ranked.append(
+                (
+                    (
+                        score,
+                        len(title) if contained else 0,
+                        year is not None and work.release_year == year,
+                    ),
+                    work.id,
+                )
+            )
+    if not ranked:
+        return None
+    best = max(rank for rank, _ in ranked)
+    matches = [work_id for rank, work_id in ranked if rank == best]
+    # Equal title evidence needs a unique year match; never pick whichever DB row arrived first.
+    return matches[0] if len(matches) == 1 else None
+
+
 # Maps TouhouDB tag urlSlug values to stage integers.
 # 0=title theme, 1-6=stage N, 7=extra stage, 8=ending theme, 9=staff roll.
 _STAGE_SLUG_MAP: dict[str, int] = {
@@ -632,7 +683,8 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
     2. Map the oldest album's ``discType`` to our ``media_type`` via
        ``_DISC_TYPE_TO_MEDIA_TYPE``.  If a mapping exists and we have a release
        year, filter works by **both** ``media_type`` and ``release_year``.
-       EP and Single are excluded because they also describe book soundtracks.
+       EP/Single releases instead require a strong book/CD title match, with year
+       used only to break ties. Ambiguous matches are left unresolved.
        - Exactly 1 match → done.
        - Multiple matches → name-similarity tiebreak (rare for music CDs; can
          happen for games with two releases in the same year).
@@ -690,6 +742,9 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
     album_name = oldest.defaultName or oldest.name
 
     matched_work_id: int | None = None
+    is_ep = oldest.discType.lower() in {"ep", "single"}
+    if is_ep:
+        matched_work_id = _match_ep_work(oldest, all_works)
 
     # Strategy 1: year + media_type match (type-safe — no cross-type collisions)
     expected_media_type = _DISC_TYPE_TO_MEDIA_TYPE.get(oldest.discType.lower())
@@ -717,7 +772,7 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
             matched_work_id = best.id
 
     # Strategy 2: difflib name match across all works
-    if matched_work_id is None and album_name:
+    if matched_work_id is None and album_name and not is_ep:
         best_ratio = 0.0
         best_work_id: int | None = None
         for w in all_works:

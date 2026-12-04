@@ -268,29 +268,6 @@ def character_review_required(
     return bool(names or incomplete or list_original_characters(conn, original_song_id))
 
 
-def resolve_high_confidence_characters(conn: Connection, task_id: int) -> bool:
-    """Resolve a redundant review without changing any character links."""
-    data = _get_wiki_task(conn, task_id, TaskType.REVIEW_CHARACTER_MAPPING)
-    original_song_id = data.get("original_song_id")
-    if not isinstance(original_song_id, int):
-        return False
-    conn.execute(
-        sa.select(original_songs.c.id)
-        .where(original_songs.c.id == original_song_id)
-        .with_for_update()
-    )
-    selected = matching_high_confidence_characters(conn, original_song_id, data)
-    if selected is None:
-        return False
-    data.update(
-        resolution_action="confirm_characters",
-        resolution_method="existing_high_confidence",
-        reviewed_character_ids=selected,
-    )
-    _finish_task(conn, task_id, data)
-    return True
-
-
 def resolve_missing_theme(
     conn: Connection,
     task_id: int,

@@ -27,7 +27,6 @@ def add_character(name: str, romanized_name: str | None, first_work: str | None)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from None
     click.echo(f"Added character #{character_id}: {name}")
-    click.echo("Use this local ID under Edit characters when resolving the review task.")
 
 
 @db.command("seed-playlists")

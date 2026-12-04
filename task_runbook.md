@@ -91,23 +91,18 @@ The English name is also stored as the wiki-matching name; use `--romanized-name
 when supplying a Japanese name. Duplicate names and unknown work abbreviations
 are rejected. Adding the character itself does not resolve a task or assign a song.
 
-### Repairing book soundtrack work assignments
+### Matching book soundtracks
 
-```sh
-uv run lotad originals backfill-book-works
-uv run lotad originals backfill-book-works --apply
-```
+`lotad db seed-works` supplies known book album identities. For new EP/Single
+releases without a stored ID, scraping requires a strong title match against a
+book or music CD; Japanese prefixes and available alternate album names are
+supported. Release year breaks ties between equally strong title matches. A year
+alone never assigns an unknown soundtrack, and ambiguous matches stay unresolved.
 
-The first command previews new book works, corrected album identities, and
-originals that will move to their source book. The second applies those changes
-in one transaction. It preserves titles, reviewed stage/boss values, and character
-links. Source albums are verified TouhouDB identities; EP/Single plus release year
-is insufficient to distinguish a book soundtrack from a music CD. Earlier game
-originals reissued on book CDs retain their game association. Missing catalog
-originals are listed separately for targeted `originals scrape --song-id` review.
-
-After the repair, match the corresponding wiki tasks through **O — older work**.
-Wind God Girl is in BAiJR; Watatsuki's Spell Card ~ Lunatic Blue is in SSiB.
+Seeding corrects album identities but does not move existing songs between works.
+Historical work assignments require a separate data repair. After correcting the
+work assignment, match the wiki task through **O — older work**. Wind God Girl is
+in BAiJR; Watatsuki's Spell Card ~ Lunatic Blue is in SSiB.
 
 ---
 

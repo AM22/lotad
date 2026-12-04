@@ -798,43 +798,6 @@ def test_missing_theme_keeps_review_for_conflicting_or_incomplete_high_match(eng
         assert conn.execute(sa.select(sa.func.count()).select_from(models.tasks)).scalar_one() == 3
 
 
-def test_auto_resolve_high_characters_preserves_links_and_records_reason(engine):
-    with engine.begin() as conn:
-        conn.execute(
-            models.tasks.update()
-            .where(models.tasks.c.id == 1)
-            .values(
-                data={
-                    "source": "touhouwiki_enrich",
-                    "original_song_id": 10,
-                    "wiki_character_names": ["Cirno"],
-                }
-            )
-        )
-        conn.execute(
-            models.original_song_characters.update().values(confidence=ConfidenceLevel.HIGH)
-        )
-        before = wiki_review.list_original_characters(conn, 10)
-        assert wiki_review.resolve_high_confidence_characters(conn, 1)
-        assert wiki_review.list_original_characters(conn, 10) == before
-    task = _task(engine, 1)
-    assert task["status"] == TaskStatus.RESOLVED
-    assert task["data"]["resolution_method"] == "existing_high_confidence"
-    assert task["data"]["reviewed_character_ids"] == [2]
-    with pytest.raises(ValueError, match="no longer open"), engine.begin() as conn:
-        wiki_review.resolve_high_confidence_characters(conn, 1)
-
-
-def test_auto_resolve_high_characters_leaves_medium_or_missing_evidence_open(engine):
-    with engine.begin() as conn:
-        assert not wiki_review.resolve_high_confidence_characters(conn, 1)
-        conn.execute(
-            models.original_song_characters.update().values(confidence=ConfidenceLevel.HIGH)
-        )
-        assert not wiki_review.resolve_high_confidence_characters(conn, 1)
-    assert _task(engine, 1)["status"] == TaskStatus.OPEN
-
-
 def test_add_local_character_can_resolve_missing_wiki_character(engine):
     with engine.begin() as conn:
         character_id = wiki_review.add_local_character(conn, "Five Magic Stones", first_work="EoSD")
@@ -875,7 +838,6 @@ def test_add_character_cli_prints_local_id_for_review(engine, monkeypatch):
     )
     assert result.exit_code == 0, result.output
     assert "Added character #4: Five Magic Stones" in result.output
-    assert "Edit characters" in result.output
     assert _task(engine, 1)["status"] == TaskStatus.OPEN
 
 
