@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime
 
@@ -14,6 +15,7 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, T
 from lotad.config import get_settings
 from lotad.db.models import AppearanceType, ConfidenceLevel, TaskStatus, TaskType, tasks
 from lotad.db.session import get_engine
+from lotad.ingestion.book_backfill import find_book_originals, repair_book_works
 from lotad.ingestion.mappers import (
     link_original_song_characters,
     link_song_originals,
@@ -54,6 +56,21 @@ _U2_AKIYAMA_ARTIST_ID = 45
 @click.group()
 def originals() -> None:
     """Manage original ZUN songs in LOTAD."""
+
+
+@originals.command("backfill-book-works")
+@click.option("--apply", is_flag=True, help="Apply the repair; otherwise print a preview.")
+def backfill_book_works(apply: bool) -> None:
+    """Repair book soundtrack identities while preserving reviewed song metadata."""
+    asyncio.run(_run_book_work_backfill(apply=apply))
+
+
+async def _run_book_work_backfill(*, apply: bool) -> None:
+    async with TouhouDBClient.from_settings(get_settings()) as client:
+        sources = await find_book_originals(client)
+    with get_engine().begin() as conn:
+        report = repair_book_works(conn, sources, apply=apply)
+    console.print(json.dumps(report, ensure_ascii=False, indent=2), markup=False)
 
 
 @originals.command("scrape")

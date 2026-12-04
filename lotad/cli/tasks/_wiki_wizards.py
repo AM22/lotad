@@ -320,7 +320,8 @@ def _resolve_wiki_missing_theme(task_id: int, ctx: dict[str, Any]) -> None:
         console.print(
             f"Match to {original['name']!r} "
             f"({original.get('work_short_name') or data.get('work_short_name', work_id)}). "
-            f"{metadata_preview} Character review will be queued unless already confirmed.",
+            f"{metadata_preview} Character review is queued only for missing, conflicting, "
+            "or lower-confidence assignments.",
             markup=False,
         )
         if not click.confirm("Save this match and resolve the task?", default=False):

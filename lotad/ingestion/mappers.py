@@ -53,6 +53,7 @@ from lotad.db.models import (
     songs,
     works,
 )
+from lotad.db.seeds.works import BOOKS
 from lotad.ingestion.touhoudb_models import (
     AlbumDetail,
     AlbumSummary,
@@ -589,8 +590,7 @@ _DISC_TYPE_TO_MEDIA_TYPE: dict[str, MediaType] = {
     # ZUN's standalone music CDs (Ghostly Field Club series, etc.) appear as
     # "Album" or "Other" disc types on TouhouDB.
     "album": MediaType.MUSIC_CD,
-    "single": MediaType.MUSIC_CD,
-    "ep": MediaType.MUSIC_CD,
+    # EP and Single also describe book soundtracks; their year does not identify a work.
     "other": MediaType.MUSIC_CD,
 }
 
@@ -626,13 +626,13 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
     Writes back the matched TouhouDB album ID to ``works.touhoudb_id`` on first match.
 
     Strategy:
-    0. Fast path: if ``works.touhoudb_id`` already matches any album in the list,
-       return that work immediately (no heuristics needed on re-runs).
-    1. Sort the song's albums by release date (oldest first).
+    0. Sort the song's albums by release date (oldest first).
+    1. Prefer verified book identities, then stored album IDs, in release order.
+       A known book missing from the works table returns None until seeded.
     2. Map the oldest album's ``discType`` to our ``media_type`` via
        ``_DISC_TYPE_TO_MEDIA_TYPE``.  If a mapping exists and we have a release
        year, filter works by **both** ``media_type`` and ``release_year``.
-       This prevents cross-type collisions (e.g. a music CD year matching a game).
+       EP and Single are excluded because they also describe book soundtracks.
        - Exactly 1 match → done.
        - Multiple matches → name-similarity tiebreak (rare for music CDs; can
          happen for games with two releases in the same year).
@@ -646,8 +646,6 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
     if not albums:
         return None
 
-    album_ids = {a.id for a in albums}
-
     # Fetch all works once (including touhoudb_id for fast-path lookup)
     all_works = conn.execute(
         sa.select(
@@ -657,18 +655,35 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
     if not all_works:
         return None
 
-    # Strategy 0: fast path — touhoudb_id already stored on a work
-    for w in all_works:
-        if w.touhoudb_id and w.touhoudb_id in album_ids:
-            return w.id
+    # Prefer the earliest known release over an incidental later reissue.
+    sorted_albums = sorted(
+        albums,
+        key=lambda a: (
+            (
+                a.releaseDate.year or 9999,
+                a.releaseDate.month or 12,
+                a.releaseDate.day or 31,
+            )
+            if a.releaseDate
+            else (9999, 12, 31)
+        ),
+    )
+    book_albums = {row["touhoudb_id"]: row for row in BOOKS if "touhoudb_id" in row}
+    for album in sorted_albums:
+        if book := book_albums.get(album.id):
+            # Even before reseeding, never reuse a stale heuristic mapping for a known book.
+            return next(
+                (
+                    w.id
+                    for w in all_works
+                    if w.name == book["name"] and w.media_type == MediaType.BOOK
+                ),
+                None,
+            )
+        for w in all_works:
+            if w.touhoudb_id == album.id:
+                return w.id
 
-    # Sort albums by release year ascending, picking the oldest
-    def _sort_key(a: AlbumSummary) -> int:
-        if a.releaseDate and a.releaseDate.year:
-            return a.releaseDate.year
-        return 9999
-
-    sorted_albums = sorted(albums, key=_sort_key)
     oldest = sorted_albums[0]
 
     release_year = oldest.releaseDate.year if oldest.releaseDate else None

@@ -22,6 +22,7 @@ from lotad.db.models import (
 from lotad.ingestion.wiki_enrichment import (
     create_review_character_mapping_task,
     has_reviewed_character_mapping,
+    match_character_by_name,
     update_original_song_stage_boss,
 )
 
@@ -38,6 +39,39 @@ def list_characters(conn: Connection) -> list[dict[str, Any]]:
         .all()
     )
     return [dict(row) for row in rows]
+
+
+def add_local_character(
+    conn: Connection,
+    name: str,
+    *,
+    romanized_name: str | None = None,
+    first_work: str | None = None,
+) -> int:
+    """Add a missing local character without requiring a TouhouDB artist entry."""
+    name = name.strip()
+    romanized_name = (romanized_name or name).strip()
+    if not name or not romanized_name:
+        raise ValueError("Character names cannot be empty")
+    existing = match_character_by_name(romanized_name, conn)
+    if existing is None:
+        existing = conn.execute(
+            sa.select(characters.c.id).where(sa.func.lower(characters.c.name) == name.lower())
+        ).scalar_one_or_none()
+    if existing is not None:
+        raise ValueError(f"Character already exists as local ID {existing}")
+    work_id = None
+    if first_work:
+        work_id = conn.execute(
+            sa.select(works.c.id).where(sa.func.lower(works.c.short_name) == first_work.lower())
+        ).scalar_one_or_none()
+        if work_id is None:
+            raise ValueError(f"Unknown work abbreviation: {first_work!r}")
+    return conn.execute(
+        characters.insert()
+        .values(name=name, name_romanized=romanized_name, first_appearance_work_id=work_id)
+        .returning(characters.c.id)
+    ).scalar_one()
 
 
 def list_original_characters(conn: Connection, original_song_id: int) -> list[dict[str, Any]]:
@@ -192,6 +226,71 @@ def resolve_character_mapping(conn: Connection, task_id: int, character_ids: lis
     _finish_task(conn, task_id, data)
 
 
+def _character_evidence(data: dict[str, Any]) -> tuple[set[str], bool]:
+    names: set[str] = set()
+    incomplete = False
+    for source in [data, *data.get("wiki_sources", [])]:
+        names.update(source.get("wiki_character_names") or [])
+        names.update(source.get("spell_card_owners") or [])
+        if source.get("wiki_character_name"):
+            names.add(source["wiki_character_name"])
+        incomplete |= bool(
+            source.get("unresolved_character_names") or source.get("spell_card_page_missing")
+        )
+    return names, incomplete
+
+
+def matching_high_confidence_characters(
+    conn: Connection, original_song_id: int, data: dict[str, Any]
+) -> list[int] | None:
+    """Return an existing HIGH set only when it covers all available source evidence."""
+    current = list_original_characters(conn, original_song_id)
+    if not current or any(row["confidence"] != ConfidenceLevel.HIGH for row in current):
+        return None
+    names, incomplete = _character_evidence(data)
+    if incomplete:
+        return None
+    selected = {row["id"] for row in current}
+    if any(match_character_by_name(name, conn) not in selected for name in names):
+        return None
+    return sorted(selected)
+
+
+def character_review_required(
+    conn: Connection, original_song_id: int, data: dict[str, Any]
+) -> bool:
+    if has_reviewed_character_mapping(original_song_id, conn):
+        return False
+    if matching_high_confidence_characters(conn, original_song_id, data) is not None:
+        return False
+    names, incomplete = _character_evidence(data)
+    # An empty set with no proposed characters gives the reviewer nothing to decide.
+    return bool(names or incomplete or list_original_characters(conn, original_song_id))
+
+
+def resolve_high_confidence_characters(conn: Connection, task_id: int) -> bool:
+    """Resolve a redundant review without changing any character links."""
+    data = _get_wiki_task(conn, task_id, TaskType.REVIEW_CHARACTER_MAPPING)
+    original_song_id = data.get("original_song_id")
+    if not isinstance(original_song_id, int):
+        return False
+    conn.execute(
+        sa.select(original_songs.c.id)
+        .where(original_songs.c.id == original_song_id)
+        .with_for_update()
+    )
+    selected = matching_high_confidence_characters(conn, original_song_id, data)
+    if selected is None:
+        return False
+    data.update(
+        resolution_action="confirm_characters",
+        resolution_method="existing_high_confidence",
+        reviewed_character_ids=selected,
+    )
+    _finish_task(conn, task_id, data)
+    return True
+
+
 def resolve_missing_theme(
     conn: Connection,
     task_id: int,
@@ -199,7 +298,7 @@ def resolve_missing_theme(
     *,
     canonical: bool = False,
 ) -> None:
-    """Apply a manually selected wiki-to-catalog match and queue character review."""
+    """Apply a wiki-to-catalog match and queue only actionable character reviews."""
     data = _get_wiki_task(conn, task_id, TaskType.FILL_MISSING_INFO)
     original = get_original(conn, original_song_id)
     if original is None:
@@ -225,7 +324,7 @@ def resolve_missing_theme(
                 "The task has invalid stage or boss metadata; leave it open for inspection"
             )
         update_original_song_stage_boss(original_song_id, stage, is_boss, conn)
-    if not has_reviewed_character_mapping(original_song_id, conn):
+    if character_review_required(conn, original_song_id, data):
         review_data = {
             **data,
             "original_song_id": original_song_id,

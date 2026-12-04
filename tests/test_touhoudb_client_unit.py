@@ -12,11 +12,28 @@ from lotad.ingestion.touhoudb_client import (
     TouhouDBClient,
     _extract_additional_original_ids,
 )
-from lotad.ingestion.touhoudb_models import SongDetail, SongNotes, WebLink
+from lotad.ingestion.touhoudb_models import (
+    ArtistForSong,
+    ArtistSummary,
+    SongDetail,
+    SongNotes,
+    WebLink,
+)
 
 
 def _song(id: int, original_version_id: int | None) -> SongDetail:
     return SongDetail(id=id, name=f"Song {id}", originalVersionId=original_version_id)
+
+
+def _credit(artist_id, roles="Default", artist_type="Producer"):
+    return ArtistForSong(
+        artist=ArtistSummary(id=artist_id, name=f"Artist {artist_id}", artistType=artist_type),
+        effectiveRoles=roles,
+    )
+
+
+def _official_song(song_id, parent):
+    return _song(song_id, parent).model_copy(update={"artists": [_credit(1)]})
 
 
 @pytest.mark.asyncio
@@ -27,7 +44,7 @@ async def test_resolve_original_chain_eastern_story_includes_parent():
     #        → Eastern Story (2445, originalVersionId=None)
     side_effects = {
         999: _song(999, original_version_id=500),
-        500: _song(500, original_version_id=2445),
+        500: _official_song(500, 2445),
         2445: _song(2445, original_version_id=None),
     }
 
@@ -121,7 +138,11 @@ async def test_resolve_original_chain_eastern_story_direct_parent_none():
 )
 async def test_resolve_original_chain_reads_medley_source_list(root, parent, extras):
     # Source IDs reproduce the public Originals lists; titles are irrelevant to traversal.
-    graph = {root: _song(root, parent), parent: _song(parent, 2445), 2445: _song(2445, None)}
+    graph = {
+        root: _song(root, parent),
+        parent: _official_song(parent, 2445),
+        2445: _song(2445, None),
+    }
     graph.update({sid: _song(sid, None) for sid in extras})
     notes = SongNotes(
         original="Originals:\n"
@@ -266,3 +287,49 @@ async def test_resolve_original_chain_innocence_unofficial_links():
         result = await object.__new__(TouhouDBClient).resolve_original_chain(20850, strict=True)
     assert set(result) == {476, *extras}
     assert 999 not in [call.args[0] for call in fetch.call_args_list]
+
+
+@pytest.mark.parametrize(
+    "credits,official",
+    [
+        ([_credit(1)], True),
+        ([_credit(45)], True),
+        ([_credit(1, "Arranger, Composer")], True),
+        ([_credit(45, "Arranger"), _credit(122, "Instrumentalist")], True),
+        ([_credit(1121, "Arranger")], False),
+        ([_credit(1121)], False),
+        ([_credit(1, "Composer"), _credit(1121, "Arranger")], False),
+        ([_credit(1), _credit(1121, "Arranger")], False),
+        ([_credit(1, "Arranger"), _credit(1121, "Arranger")], False),
+        ([_credit(1, "Composer")], False),
+        ([], False),
+    ],
+)
+async def test_eastern_story_cooriginal_requires_official_arranger(credits, official):
+    graph = {500: _song(500, 2445), 2445: _song(2445, None)}
+    graph[500].artists = credits
+    client = object.__new__(TouhouDBClient)
+    with (
+        patch.object(client, "get_song", new=AsyncMock(side_effect=lambda sid, **kw: graph[sid])),
+        patch.object(client, "_fetch_song_notes", new=AsyncMock(return_value=None)),
+    ):
+        assert await client.resolve_original_chain(500, strict=True) == (
+            [2445, 500] if official else [2445]
+        )
+
+
+async def test_eastern_story_fan_arrangement_keeps_other_original_sources():
+    graph = {
+        999: _song(999, 500),
+        500: _song(500, 2445),
+        2445: _song(2445, None),
+        200: _song(200, None),
+    }
+    graph[500].artists = [_credit(1121)]
+    graph[500].notes = SongNotes(english="Also based on https://touhoudb.com/S/200")
+    client = object.__new__(TouhouDBClient)
+    with (
+        patch.object(client, "get_song", new=AsyncMock(side_effect=lambda sid, **kw: graph[sid])),
+        patch.object(client, "_fetch_song_notes", new=AsyncMock(return_value=None)),
+    ):
+        assert await client.resolve_original_chain(999, strict=True) == [2445, 200]

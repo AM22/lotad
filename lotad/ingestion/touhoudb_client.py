@@ -75,6 +75,25 @@ _TOUHOUDB_SONG_RE = re.compile(r"touhoudb\.com/S/(\d+)", re.IGNORECASE)
 # as their originalVersionId, so the chain resolution treats their direct parent as a
 # co-original rather than collapsing everything to this one leaf.
 _EASTERN_STORY_TOUHOUDB_ID = 2445
+# Stable TouhouDB identities; name matching would accept aliases or unrelated artists.
+_OFFICIAL_THEME_ARRANGER_IDS = {1, 45}  # ZUN and U2 Akiyama
+
+
+def _is_official_theme_arrangement(detail: SongDetail) -> bool:
+    arrangers = [credit for credit in detail.artists if "Arranger" in credit.role_list]
+    if not arrangers:
+        # TouhouDB uses Default producer credits on many ZUN/U2 game themes.
+        arrangers = [
+            credit
+            for credit in detail.artists
+            if credit.artist is not None
+            and credit.artist.artistType == "Producer"
+            and credit.role_list == ["Default"]
+        ]
+    return bool(arrangers) and all(
+        credit.artist is not None and credit.artist.id in _OFFICIAL_THEME_ARRANGER_IDS
+        for credit in arrangers
+    )
 
 
 def _extract_youtube_id(url: str) -> str | None:
@@ -337,7 +356,10 @@ class TouhouDBClient:
                     sources.discard(detail.originalVersionId)
                     result = await visit(detail.originalVersionId, depth + 1)
                     # Official themes derived from Eastern Story retain their own identity.
-                    if detail.originalVersionId == _EASTERN_STORY_TOUHOUDB_ID:
+                    if (
+                        detail.originalVersionId == _EASTERN_STORY_TOUHOUDB_ID
+                        and _is_official_theme_arrangement(detail)
+                    ):
                         result = [*result, current_id]
                     for source_id in sorted(sources):
                         result = [*result, *await visit(source_id, depth + 1)]

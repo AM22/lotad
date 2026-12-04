@@ -53,7 +53,7 @@ _TITLE_SIMILARITY_THRESHOLD = 0.85
 
 
 def has_reviewed_character_mapping(original_song_id: int, conn: Connection) -> bool:
-    """Return whether a human confirmed this original's character set."""
+    """Return whether this original's character set has been confirmed."""
     return (
         conn.execute(
             sa.select(tasks.c.id)
