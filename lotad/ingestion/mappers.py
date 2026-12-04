@@ -21,6 +21,9 @@ from __future__ import annotations
 
 import difflib
 import logging
+import re
+import unicodedata
+from collections.abc import Sequence
 from datetime import date
 from typing import Any
 
@@ -53,6 +56,7 @@ from lotad.db.models import (
     songs,
     works,
 )
+from lotad.db.seeds.works import BOOKS
 from lotad.ingestion.touhoudb_models import (
     AlbumDetail,
     AlbumSummary,
@@ -589,10 +593,57 @@ _DISC_TYPE_TO_MEDIA_TYPE: dict[str, MediaType] = {
     # ZUN's standalone music CDs (Ghostly Field Club series, etc.) appear as
     # "Album" or "Other" disc types on TouhouDB.
     "album": MediaType.MUSIC_CD,
-    "single": MediaType.MUSIC_CD,
-    "ep": MediaType.MUSIC_CD,
+    # EP and Single also describe book soundtracks; their year does not identify a work.
     "other": MediaType.MUSIC_CD,
 }
+
+# EPs/Singles do not establish media type, so require stronger title evidence than year matching.
+_EP_TITLE_MATCH_THRESHOLD = 0.8
+
+
+def _normalize_work_name(name: str) -> str:
+    normalized = unicodedata.normalize("NFKC", name).casefold()
+    return re.sub(r"[\W_]+", " ", normalized).strip()
+
+
+def _match_ep_work(album: AlbumSummary, candidates: Sequence[Any]) -> int | None:
+    names = {
+        _normalize_work_name(name)
+        for name in [album.name, album.defaultName, *album.additionalNames.split(",")]
+        if name
+    }
+    year = album.releaseDate.year if album.releaseDate else None
+    ranked: list[tuple[tuple[float, int, bool], int]] = []
+    for work in candidates:
+        if work.media_type not in {MediaType.BOOK, MediaType.MUSIC_CD}:
+            continue
+        title = _normalize_work_name(work.name)
+        if not title:
+            continue
+        # Japanese prefixes and edition suffixes often surround the English book title.
+        contained = any(f" {title} " in f" {name} " for name in names)
+        similarity = max(
+            (difflib.SequenceMatcher(None, title, name).ratio() for name in names), default=0.0
+        )
+        score = 1.0 if contained else similarity
+        if score >= _EP_TITLE_MATCH_THRESHOLD:
+            ranked.append(
+                (
+                    (
+                        score,
+                        len(title) if contained else 0,
+                        year is not None and work.release_year == year,
+                    ),
+                    work.id,
+                )
+            )
+    if not ranked:
+        return None
+    best = max(rank for rank, _ in ranked)
+    matches = [work_id for rank, work_id in ranked if rank == best]
+    # Equal title evidence needs a unique year match; never pick whichever DB row arrived first.
+    return matches[0] if len(matches) == 1 else None
+
 
 # Maps TouhouDB tag urlSlug values to stage integers.
 # 0=title theme, 1-6=stage N, 7=extra stage, 8=ending theme, 9=staff roll.
@@ -626,13 +677,14 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
     Writes back the matched TouhouDB album ID to ``works.touhoudb_id`` on first match.
 
     Strategy:
-    0. Fast path: if ``works.touhoudb_id`` already matches any album in the list,
-       return that work immediately (no heuristics needed on re-runs).
-    1. Sort the song's albums by release date (oldest first).
+    0. Sort the song's albums by release date (oldest first).
+    1. Prefer verified book identities, then stored album IDs, in release order.
+       A known book missing from the works table returns None until seeded.
     2. Map the oldest album's ``discType`` to our ``media_type`` via
        ``_DISC_TYPE_TO_MEDIA_TYPE``.  If a mapping exists and we have a release
        year, filter works by **both** ``media_type`` and ``release_year``.
-       This prevents cross-type collisions (e.g. a music CD year matching a game).
+       EP/Single releases instead require a strong book/CD title match, with year
+       used only to break ties. Ambiguous matches are left unresolved.
        - Exactly 1 match → done.
        - Multiple matches → name-similarity tiebreak (rare for music CDs; can
          happen for games with two releases in the same year).
@@ -646,8 +698,6 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
     if not albums:
         return None
 
-    album_ids = {a.id for a in albums}
-
     # Fetch all works once (including touhoudb_id for fast-path lookup)
     all_works = conn.execute(
         sa.select(
@@ -657,24 +707,44 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
     if not all_works:
         return None
 
-    # Strategy 0: fast path — touhoudb_id already stored on a work
-    for w in all_works:
-        if w.touhoudb_id and w.touhoudb_id in album_ids:
-            return w.id
+    # Prefer the earliest known release over an incidental later reissue.
+    sorted_albums = sorted(
+        albums,
+        key=lambda a: (
+            (
+                a.releaseDate.year or 9999,
+                a.releaseDate.month or 12,
+                a.releaseDate.day or 31,
+            )
+            if a.releaseDate
+            else (9999, 12, 31)
+        ),
+    )
+    book_albums = {row["touhoudb_id"]: row for row in BOOKS if "touhoudb_id" in row}
+    for album in sorted_albums:
+        if book := book_albums.get(album.id):
+            # Even before reseeding, never reuse a stale heuristic mapping for a known book.
+            return next(
+                (
+                    w.id
+                    for w in all_works
+                    if w.name == book["name"] and w.media_type == MediaType.BOOK
+                ),
+                None,
+            )
+        for w in all_works:
+            if w.touhoudb_id == album.id:
+                return w.id
 
-    # Sort albums by release year ascending, picking the oldest
-    def _sort_key(a: AlbumSummary) -> int:
-        if a.releaseDate and a.releaseDate.year:
-            return a.releaseDate.year
-        return 9999
-
-    sorted_albums = sorted(albums, key=_sort_key)
     oldest = sorted_albums[0]
 
     release_year = oldest.releaseDate.year if oldest.releaseDate else None
     album_name = oldest.defaultName or oldest.name
 
     matched_work_id: int | None = None
+    is_ep = oldest.discType.lower() in {"ep", "single"}
+    if is_ep:
+        matched_work_id = _match_ep_work(oldest, all_works)
 
     # Strategy 1: year + media_type match (type-safe — no cross-type collisions)
     expected_media_type = _DISC_TYPE_TO_MEDIA_TYPE.get(oldest.discType.lower())
@@ -702,7 +772,7 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
             matched_work_id = best.id
 
     # Strategy 2: difflib name match across all works
-    if matched_work_id is None and album_name:
+    if matched_work_id is None and album_name and not is_ep:
         best_ratio = 0.0
         best_work_id: int | None = None
         for w in all_works:

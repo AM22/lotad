@@ -21,6 +21,7 @@ from lotad.ingestion.mappers import (
     upsert_original_song,
 )
 from lotad.ingestion.touhoudb_client import TouhouDBClient
+from lotad.ingestion.touhoudb_ids import U2_AKIYAMA_ARTIST_ID, ZUN_ARTIST_ID
 from lotad.ingestion.touhoudb_models import SongDetail
 from lotad.ingestion.touhouwiki_client import TouhouWikiClient
 from lotad.ingestion.touhouwiki_parser import (
@@ -45,10 +46,6 @@ from lotad.ingestion.wiki_game_slugs import GAMES, GAMES_BY_SHORT_NAME, GAMES_BY
 
 console = Console()
 logger = logging.getLogger(__name__)
-
-# TouhouDB artist IDs for original song composers
-_ZUN_ARTIST_ID = 1
-_U2_AKIYAMA_ARTIST_ID = 45
 
 
 @click.group()
@@ -102,12 +99,12 @@ async def _run_scrape(*, dry_run: bool, limit: int | None, song_ids: tuple[int, 
             # Explicit IDs are operator-reviewed sources, not every Arrangement credited to ZUN.
             all_songs = [await client.get_song(sid) for sid in dict.fromkeys(song_ids)]
         else:
-            console.print(f"Fetching Original songs by ZUN (artist_id={_ZUN_ARTIST_ID})…")
-            zun_songs = await client.get_songs_by_artist(_ZUN_ARTIST_ID)
+            console.print(f"Fetching Original songs by ZUN (artist_id={ZUN_ARTIST_ID})…")
+            zun_songs = await client.get_songs_by_artist(ZUN_ARTIST_ID)
             console.print(
-                f"Fetching Original songs by U2 Akiyama (artist_id={_U2_AKIYAMA_ARTIST_ID})…"
+                f"Fetching Original songs by U2 Akiyama (artist_id={U2_AKIYAMA_ARTIST_ID})…"
             )
-            u2_songs = await client.get_songs_by_artist(_U2_AKIYAMA_ARTIST_ID)
+            u2_songs = await client.get_songs_by_artist(U2_AKIYAMA_ARTIST_ID)
             all_songs = list({s.id: s for s in [*zun_songs, *u2_songs]}.values())
     if limit is not None:
         all_songs = all_songs[:limit]

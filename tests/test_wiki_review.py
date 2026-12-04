@@ -6,6 +6,7 @@ import pytest
 import sqlalchemy as sa
 from click.testing import CliRunner
 
+from lotad.cli import db as db_cli
 from lotad.cli import originals as originals_cli
 from lotad.cli.tasks import _wiki_wizards, resolve
 from lotad.cli.tasks._group import tasks as tasks_cli
@@ -748,3 +749,100 @@ def test_non_game_future_or_undated_original_cannot_be_saved(engine, media_type,
         assert wiki_review.list_older_work_originals(conn, 1) == []
     with pytest.raises(ValueError, match="eligible older"), engine.begin() as conn:
         wiki_review.resolve_missing_theme(conn, 2, 30, canonical=True)
+
+
+@pytest.mark.parametrize("canonical", [False, True])
+def test_missing_theme_reuses_matching_high_characters(engine, canonical):
+    with engine.begin() as conn:
+        conn.execute(
+            models.original_song_characters.insert().values(
+                original_song_id=20, character_id=3, confidence=ConfidenceLevel.HIGH
+            )
+        )
+        wiki_review.resolve_missing_theme(conn, 2, 20, canonical=canonical)
+        assert conn.execute(sa.select(sa.func.count()).select_from(models.tasks)).scalar_one() == 2
+        assert (
+            wiki_review.list_original_characters(conn, 20)[0]["confidence"] == ConfidenceLevel.HIGH
+        )
+    assert _task(engine, 2)["status"] == TaskStatus.RESOLVED
+
+
+def test_missing_theme_without_character_evidence_does_not_queue_empty_review(engine):
+    data = {**_task(engine, 2)["data"], "wiki_character_name": None, "wiki_character_names": []}
+    with engine.begin() as conn:
+        conn.execute(models.tasks.update().where(models.tasks.c.id == 2).values(data=data))
+        wiki_review.resolve_missing_theme(conn, 2, 20)
+        assert conn.execute(sa.select(sa.func.count()).select_from(models.tasks)).scalar_one() == 2
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"wiki_character_name": "Daiyousei"},
+        {"wiki_character_names": ["Sakuya Izayoi", "Missing character"]},
+        {"unresolved_character_names": ["Missing character"]},
+        {"spell_card_page_missing": True},
+        {"wiki_sources": [{"wiki_character_names": ["Daiyousei"]}]},
+    ],
+)
+def test_missing_theme_keeps_review_for_conflicting_or_incomplete_high_match(engine, changes):
+    data = {**_task(engine, 2)["data"], **changes}
+    with engine.begin() as conn:
+        conn.execute(models.tasks.update().where(models.tasks.c.id == 2).values(data=data))
+        conn.execute(
+            models.original_song_characters.insert().values(
+                original_song_id=20, character_id=3, confidence=ConfidenceLevel.HIGH
+            )
+        )
+        wiki_review.resolve_missing_theme(conn, 2, 20)
+        assert conn.execute(sa.select(sa.func.count()).select_from(models.tasks)).scalar_one() == 3
+
+
+def test_add_local_character_can_resolve_missing_wiki_character(engine):
+    with engine.begin() as conn:
+        character_id = wiki_review.add_local_character(conn, "Five Magic Stones", first_work="EoSD")
+        wiki_review.resolve_character_mapping(conn, 1, [character_id])
+        row = (
+            conn.execute(sa.select(models.characters).where(models.characters.c.id == character_id))
+            .mappings()
+            .one()
+        )
+        assert row["touhoudb_id"] is None
+        assert row["name_romanized"] == "Five Magic Stones"
+        assert row["first_appearance_work_id"] == 1
+        assert wiki_review.list_original_characters(conn, 10)[0]["id"] == character_id
+
+
+@pytest.mark.parametrize(
+    "name,first_work,message",
+    [
+        ("Cirno", None, "already exists"),
+        ("New character", "NOPE", "Unknown work"),
+        (" ", None, "cannot be empty"),
+    ],
+)
+def test_add_local_character_rejects_invalid_or_duplicate_entry(engine, name, first_work, message):
+    with pytest.raises(ValueError, match=message), engine.begin() as conn:
+        wiki_review.add_local_character(conn, name, first_work=first_work)
+    with engine.connect() as conn:
+        assert (
+            conn.execute(sa.select(sa.func.count()).select_from(models.characters)).scalar_one()
+            == 3
+        )
+
+
+def test_add_character_cli_prints_local_id_for_review(engine, monkeypatch):
+    monkeypatch.setattr(db_cli, "get_engine", lambda: engine)
+    result = CliRunner().invoke(
+        db_cli.db, ["add-character", "--name", "Five Magic Stones", "--first-work", "EoSD"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Added character #4: Five Magic Stones" in result.output
+    assert _task(engine, 1)["status"] == TaskStatus.OPEN
+
+
+def test_add_character_cli_reports_duplicate_without_writing(engine, monkeypatch):
+    monkeypatch.setattr(db_cli, "get_engine", lambda: engine)
+    result = CliRunner().invoke(db_cli.db, ["add-character", "--name", "Cirno"])
+    assert result.exit_code == 1
+    assert "already exists as local ID 2" in result.output
