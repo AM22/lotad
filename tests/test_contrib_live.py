@@ -10,7 +10,7 @@ from urllib.parse import urljoin
 import pytest
 
 from lotad.contrib.touhoudb_session import AuthenticationError, TouhouDBSession
-from lotad.contrib.touhoudb_writer import TouhouDBWriter
+from lotad.contrib.touhoudb_writer import PVAlreadyPresent, TouhouDBWriter, build_youtube_pv_edit
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("LOTAD_LIVE_TOUHOUDB") != "1" or os.environ.get("CI") == "true",
@@ -62,3 +62,30 @@ async def test_live_saved_session_can_read_editable_song():
         assert contract["id"] == song_id
         assert isinstance(contract["pvs"], list)
         assert contract["status"] in {"Draft", "Finished", "Approved", "Locked"}
+
+
+async def test_live_public_editable_contract_and_pv_preparation():
+    async with _session() as session:
+        response = await session.request("GET", "/songs", params={"maxResults": 1})
+        song_id = response.json()["items"][0]["id"]
+        writer = TouhouDBWriter(session)
+        original = await writer.get_song_for_edit(song_id)
+        assert original == await writer.get_song_for_edit(song_id)
+        arguments = dict(
+            video_id="LOTADTEST01",
+            video_url="https://youtu.be/LOTADTEST01",
+            channel_name="Read-only contract test",
+            video_title="Never submitted",
+            video_length_seconds=0,
+            pv_type="Reprint",
+        )
+        if any(pv["service"].lower() == "youtube" for pv in original["pvs"]):
+            with pytest.raises(PVAlreadyPresent):
+                build_youtube_pv_edit(original, **arguments)
+        else:
+            updated = build_youtube_pv_edit(original, **arguments)
+            assert updated["status"] == original["status"]
+            assert len(updated["pvs"]) == len(original["pvs"]) + 1
+            assert {key: value for key, value in updated.items() if key != "pvs"} == {
+                key: value for key, value in original.items() if key != "pvs"
+            }
