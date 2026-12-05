@@ -1,192 +1,183 @@
-"""lotad contrib add-videos — bulk-submit YouTube PV draft edits to TouhouDB."""
+"""Review YouTube PV additions and explicitly publish confirmed edits."""
 
 from __future__ import annotations
 
 import asyncio
-import logging
 from pathlib import Path
+from typing import Any
 
 import click
 import httpx
 from rich.console import Console
-from rich.progress import (
-    BarColumn,
-    Progress,
-    SpinnerColumn,
-    TextColumn,
-    TimeElapsedColumn,
-)
-from rich.table import Table
+from rich.markup import escape
 
 from lotad.cli.contrib._group import contrib
 from lotad.config import get_settings
 from lotad.contrib.candidate_finder import VideoLinkCandidate, find_candidates
-from lotad.contrib.touhoudb_session import (
-    AuthenticationError,
-    SessionNotLoaded,
-    TouhouDBSession,
+from lotad.contrib.touhoudb_session import AuthenticationError, SessionNotLoaded, TouhouDBSession
+from lotad.contrib.touhoudb_writer import (
+    PVAlreadyPresent,
+    SongChanged,
+    TouhouDBWriter,
+    build_youtube_pv_edit,
 )
-from lotad.contrib.touhoudb_writer import PVAlreadyPresent, TouhouDBWriter
 from lotad.db.session import get_engine
 
 console = Console()
-logger = logging.getLogger(__name__)
-
-# Edit-changelog message recorded on every draft submission so a TouhouDB
-# moderator (you) can tell at a glance which edits came from this tool.
-_UPDATE_NOTES = "Added YouTube PV from LOTAD (auto-generated draft for review)."
+_UPDATE_NOTES = "Added YouTube PV from LOTAD after manual review."
 
 
 @contrib.command("add-videos")
 @click.option(
     "--limit",
     "-n",
-    type=int,
+    type=click.IntRange(min=1),
     default=None,
-    help="Stop after N candidates (recommended for first runs).",
+    help="Inspect at most N local candidates.",
 )
 @click.option(
-    "--dry-run",
-    is_flag=True,
-    default=False,
-    help="Print what would be submitted without making any TouhouDB POSTs.",
+    "--dry-run", is_flag=True, help="Preview live eligibility without publishing (the default)."
 )
-def add_videos_cmd(limit: int | None, dry_run: bool) -> None:
-    """Submit draft YouTube PV edits to TouhouDB for songs missing one.
+@click.option(
+    "--apply",
+    "apply_edits",
+    is_flag=True,
+    help="Review each eligible edit and confirm before publishing it immediately.",
+)
+def add_videos_cmd(limit: int | None, dry_run: bool, apply_edits: bool) -> None:
+    """Preview PV additions against TouhouDB; --apply enables individual confirmation.
 
-    Uses the saved session from `lotad contrib login`. Each edit posts as
-    Status=Draft so you can review on touhoudb.com before publishing.
+    Requires a saved login. Published changes are immediately visible on TouhouDB.
+    Each song's existing entry status is preserved.
     """
-    asyncio.run(_run_add_videos(limit=limit, dry_run=dry_run))
+    if dry_run and apply_edits:
+        raise click.UsageError("Choose either --dry-run or --apply")
+    asyncio.run(_run_add_videos(limit=limit, apply_edits=apply_edits))
 
 
-async def _run_add_videos(*, limit: int | None, dry_run: bool) -> None:
+async def _run_add_videos(*, limit: int | None, apply_edits: bool) -> None:
     settings = get_settings()
-    session_path = Path(settings.touhoudb_session_path)
-
     engine = get_engine()
     with engine.connect() as conn:
         candidates = find_candidates(conn, limit=limit)
-
     if not candidates:
         console.print("[yellow]No candidates found.[/yellow]")
         return
 
-    console.print(f"Found [bold]{len(candidates)}[/bold] candidate(s).")
-    _print_preview_table(candidates[: min(10, len(candidates))])
-    if len(candidates) > 10:
-        console.print(f"[dim]…and {len(candidates) - 10} more.[/dim]")
-
-    if dry_run:
-        console.print("\n[cyan]Dry run — no edits submitted.[/cyan]")
-        return
-
+    console.print(f"Found {len(candidates)} candidate(s). Checking live TouhouDB entries.")
+    if not apply_edits:
+        console.print(
+            "[cyan]Preview only. Use --apply to review and confirm each live edit.[/cyan]"
+        )
     submitted: list[VideoLinkCandidate] = []
+    previewed: list[VideoLinkCandidate] = []
     skipped: list[tuple[VideoLinkCandidate, str]] = []
     failed: list[tuple[VideoLinkCandidate, str]] = []
+    attempted = 0
 
     async with TouhouDBSession.from_settings(settings) as session:
         try:
-            session.load(session_path)
+            session.load(Path(settings.touhoudb_session_path))
             await session.verify()
-        except SessionNotLoaded as exc:
-            console.print(f"[red]No session:[/red] {exc}")
-            raise click.exceptions.Exit(1) from None
-        except AuthenticationError as exc:
-            console.print(
-                f"[red]Session expired:[/red] {exc}\n"
-                f"Run [bold]lotad contrib login[/bold] to re-authenticate."
-            )
-            raise click.exceptions.Exit(1) from None
-
+        except (SessionNotLoaded, AuthenticationError, httpx.HTTPError) as exc:
+            raise click.ClickException(str(exc)) from None
         writer = TouhouDBWriter(session)
-
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[bold blue]{task.description}"),
-            BarColumn(),
-            TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-            TimeElapsedColumn(),
-            console=console,
-        ) as progress:
-            task_id = progress.add_task("Submitting drafts…", total=len(candidates))
-            for cand in candidates:
-                progress.update(
-                    task_id,
-                    description=f"S/{cand.touhoudb_id} ← {cand.video_id}",
+        for index, candidate in enumerate(candidates, start=1):
+            attempted = index
+            try:
+                original = await writer.get_song_for_edit(candidate.touhoudb_id)
+                updated = _build_edit(original, candidate, "Reprint")
+                _print_edit(original, updated, candidate, index, len(candidates))
+                if not apply_edits:
+                    previewed.append(candidate)
+                    continue
+                pv_type = click.prompt(
+                    "PV type (choose Original only for a verified artist upload)",
+                    type=click.Choice(["Reprint", "Original"]),
+                    default="Reprint",
                 )
-                try:
-                    await writer.add_youtube_pv(
-                        song_id=cand.touhoudb_id,
-                        video_id=cand.video_id,
-                        video_url=cand.video_url,
-                        channel_name=cand.channel_name,
-                        video_title=cand.video_title,
-                        video_length_seconds=cand.video_duration_seconds,
-                        pv_type=cand.suggested_pv_type,
-                        update_notes=_UPDATE_NOTES,
-                    )
-                    submitted.append(cand)
-                except PVAlreadyPresent as exc:
-                    skipped.append((cand, f"PV already present: {exc.existing_video_ids!r}"))
-                except httpx.HTTPStatusError as exc:
-                    if exc.response.status_code == 401:
-                        # Cookie died mid-run; nothing useful to do for the rest.
-                        console.print(
-                            "\n[red]Session expired during run.[/red] "
-                            "Run [bold]lotad contrib login[/bold] and re-run."
-                        )
-                        failed.append((cand, "session expired"))
-                        break
-                    failed.append((cand, f"HTTP {exc.response.status_code}"))
-                except Exception as exc:  # noqa: BLE001 — top-level CLI guard
-                    logger.exception("Unexpected error submitting draft for %r", cand)
-                    failed.append((cand, repr(exc)))
-                finally:
-                    progress.advance(task_id)
+                updated = _build_edit(original, candidate, pv_type)
+                if not click.confirm(f"Publish this {pv_type} PV to TouhouDB now?", default=False):
+                    skipped.append((candidate, "declined"))
+                    continue
+                await writer.submit_song_edit(
+                    updated,
+                    update_notes=_UPDATE_NOTES,
+                    expected_contract=original,
+                )
+                submitted.append(candidate)
+            except PVAlreadyPresent as exc:
+                skipped.append(
+                    (candidate, f"YouTube PV already present: {exc.existing_video_ids!r}")
+                )
+            except AuthenticationError:
+                failed.append((candidate, "Session expired; run lotad contrib login again"))
+                break
+            except httpx.HTTPStatusError as exc:
+                failed.append(
+                    (candidate, f"HTTP {exc.response.status_code}; check the entry before retrying")
+                )
+                if exc.response.status_code == 429:
+                    console.print("[yellow]Rate limited; stopping this run.[/yellow]")
+                    break
+            except httpx.RequestError:
+                failed.append((candidate, "Network failure; check the entry before retrying"))
+                break
+            except (SongChanged, ValueError) as exc:
+                failed.append((candidate, str(exc)))
+            except click.Abort:
+                failed.append((candidate, "Review interrupted"))
+                break
 
-    _print_summary(submitted, skipped, failed)
-
-
-def _print_preview_table(candidates: list[VideoLinkCandidate]) -> None:
-    table = Table(title="Preview")
-    table.add_column("LOTAD song", justify="right")
-    table.add_column("TouhouDB S/")
-    table.add_column("Video ID")
-    table.add_column("PVType")
-    table.add_column("Channel")
-    table.add_column("Title", overflow="ellipsis", max_width=40)
-    for c in candidates:
-        table.add_row(
-            str(c.song_id),
-            str(c.touhoudb_id),
-            c.video_id,
-            c.suggested_pv_type,
-            c.channel_name or "—",
-            c.song_title,
-        )
-    console.print(table)
-
-
-def _print_summary(
-    submitted: list[VideoLinkCandidate],
-    skipped: list[tuple[VideoLinkCandidate, str]],
-    failed: list[tuple[VideoLinkCandidate, str]],
-) -> None:
     console.print(
-        f"\n[green]submitted={len(submitted)}[/green]  "
-        f"[yellow]skipped={len(skipped)}[/yellow]  "
-        f"[red]failed={len(failed)}[/red]"
+        f"\npreviewed={len(previewed)} submitted={len(submitted)} "
+        f"skipped={len(skipped)} failed={len(failed)} unattempted={len(candidates) - attempted}"
     )
-    if skipped:
-        console.print("\n[yellow]Skipped:[/yellow]")
-        for c, reason in skipped[:20]:
-            console.print(f"  S/{c.touhoudb_id} ({c.video_id}): {reason}")
-        if len(skipped) > 20:
-            console.print(f"  …and {len(skipped) - 20} more.")
+    for label, entries in (("Skipped", skipped), ("Failed", failed)):
+        for candidate, reason in entries:
+            console.print(f"{label} S/{candidate.touhoudb_id}: {reason}", markup=False)
     if failed:
-        console.print("\n[red]Failed:[/red]")
-        for c, reason in failed[:20]:
-            console.print(f"  S/{c.touhoudb_id} ({c.video_id}): {reason}")
-        if len(failed) > 20:
-            console.print(f"  …and {len(failed) - 20} more.")
+        raise click.exceptions.Exit(1)
+
+
+def _build_edit(
+    original: dict[str, Any],
+    candidate: VideoLinkCandidate,
+    pv_type: str,
+) -> dict[str, Any]:
+    return build_youtube_pv_edit(
+        original,
+        video_id=candidate.video_id,
+        video_url=candidate.video_url,
+        channel_name=candidate.channel_name,
+        video_title=candidate.video_title,
+        video_length_seconds=candidate.video_duration_seconds,
+        pv_type=pv_type,
+    )
+
+
+def _print_edit(
+    original: dict[str, Any],
+    updated: dict[str, Any],
+    candidate: VideoLinkCandidate,
+    index: int,
+    total: int,
+) -> None:
+    names = ", ".join(str(name["value"]) for name in original.get("names", []) if name.get("value"))
+    title = names or str(original.get("name", candidate.song_title))
+    console.rule(f"[{index}/{total}] S/{candidate.touhoudb_id}")
+    console.print(f"Song: {escape(title)}")
+    console.print(f"https://touhoudb.com/S/{candidate.touhoudb_id}")
+    console.print(f"Video: {escape(candidate.video_title or candidate.video_id)}")
+    console.print(candidate.video_url, markup=False)
+    console.print(
+        f"Channel: {escape(candidate.channel_name or 'Unknown')} "
+        f"({escape(candidate.channel_id or 'Unknown')})"
+    )
+    console.print(
+        f"PV type: {updated['pvs'][-1]['pvType']}; length: {updated['pvs'][-1]['length']}s"
+    )
+    console.print(
+        f"Entry status stays {original['status']}; other fields are preserved.", markup=False
+    )
+    console.print(f"Edit note: {_UPDATE_NOTES}")

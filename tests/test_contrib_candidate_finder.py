@@ -171,7 +171,7 @@ def test_picks_most_recently_added_video_per_song(conn):
     assert result[0].video_id == "newnewnewne"
 
 
-def test_classifies_pv_type_as_original_when_channel_matches_artist(conn):
+def test_channel_name_match_does_not_prove_original_upload(conn):
     _seed_song(conn, song_id=1, touhoudb_id=99)
     _seed_video(conn, video_id=1, yt_id="aaaaaaaaaaa", channel="Sound Holic Official")
     _seed_playlist_song(conn, song_id=1, video_id=1)
@@ -179,10 +179,10 @@ def test_classifies_pv_type_as_original_when_channel_matches_artist(conn):
     _link_artist(conn, song_id=1, artist_id=10)
 
     result = find_candidates(conn)
-    assert result[0].suggested_pv_type == "Original"
+    assert result[0].suggested_pv_type == "Reprint"
 
 
-def test_classifies_pv_type_as_original_via_romanized_name(conn):
+def test_romanized_name_match_does_not_prove_original_upload(conn):
     _seed_song(conn, song_id=1, touhoudb_id=99)
     _seed_video(conn, video_id=1, yt_id="aaaaaaaaaaa", channel="Alstroemeria Records")
     _seed_playlist_song(conn, song_id=1, video_id=1)
@@ -195,7 +195,7 @@ def test_classifies_pv_type_as_original_via_romanized_name(conn):
     _link_artist(conn, song_id=1, artist_id=10)
 
     result = find_candidates(conn)
-    assert result[0].suggested_pv_type == "Original"
+    assert result[0].suggested_pv_type == "Reprint"
 
 
 def test_classifies_pv_type_as_reprint_when_channel_unrelated(conn):
@@ -217,3 +217,28 @@ def test_limit_caps_results(conn):
 
     assert len(find_candidates(conn, limit=2)) == 2
     assert len(find_candidates(conn, limit=None)) == 5
+
+
+def test_newest_unavailable_video_does_not_hide_available_upload(conn):
+    _seed_song(conn, song_id=1, touhoudb_id=99)
+    _seed_video(conn, video_id=1, yt_id="available01")
+    _seed_video(conn, video_id=2, yt_id="unavailable", available=False)
+    now = datetime.now(UTC)
+    _seed_playlist_song(conn, song_id=1, video_id=1, added_at=now - timedelta(days=1))
+    _seed_playlist_song(conn, song_id=1, video_id=2, added_at=now)
+    assert [candidate.video_id for candidate in find_candidates(conn)] == ["available01"]
+
+
+def test_equal_timestamps_pick_latest_playlist_row(conn):
+    _seed_song(conn, song_id=1, touhoudb_id=99)
+    now = datetime.now(UTC)
+    for video_id in (1, 2):
+        _seed_video(conn, video_id=video_id, yt_id=f"v{video_id:010d}")
+        _seed_playlist_song(conn, song_id=1, video_id=video_id, added_at=now)
+    assert find_candidates(conn)[0].video_id == "v0000000002"
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_rejects_nonpositive_limit(conn, limit):
+    with pytest.raises(ValueError, match="positive"):
+        find_candidates(conn, limit=limit)

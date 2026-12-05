@@ -11,4 +11,4 @@ import click
 
 @click.group()
 def contrib() -> None:
-    """Submit drafts back to TouhouDB on behalf of the operator."""
+    """Review and publish confirmed edits to TouhouDB."""

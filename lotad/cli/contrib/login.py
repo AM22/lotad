@@ -7,10 +7,11 @@ import getpass
 from pathlib import Path
 
 import click
+import httpx
 from rich.console import Console
 
 from lotad.cli.contrib._group import contrib
-from lotad.config import get_settings
+from lotad.config import get_touhoudb_settings
 from lotad.contrib.touhoudb_session import AuthenticationError, TouhouDBSession
 
 console = Console()
@@ -30,12 +31,10 @@ def login_cmd(username: str | None) -> None:
     Subsequent `lotad contrib …` commands reuse the saved session until it
     expires; re-run this command at that point.
     """
-    settings = get_settings()
+    settings = get_touhoudb_settings()
     user = username or settings.touhoudb_username
     if not user:
-        raise click.UsageError(
-            "No username provided. Pass --username or set TOUHOUDB_USERNAME in .env."
-        )
+        user = click.prompt("TouhouDB username", type=str)
     password = getpass.getpass(f"TouhouDB password for {user}: ")
     if not password:
         raise click.UsageError("Empty password; aborting.")
@@ -44,16 +43,15 @@ def login_cmd(username: str | None) -> None:
 
 
 async def _run_login(username: str, password: str, session_path: Path) -> None:
-    settings = get_settings()
+    settings = get_touhoudb_settings()
     async with TouhouDBSession.from_settings(settings) as session:
         try:
             await session.login(username, password)
-            await session.fetch_antiforgery_token()
-            verified = await session.verify()
-        except AuthenticationError as exc:
+            verified = session.username
+            session.save(session_path)
+        except (AuthenticationError, httpx.HTTPError, OSError) as exc:
             console.print(f"[red]Login failed:[/red] {exc}")
             raise click.exceptions.Exit(1) from None
-        session.save(session_path)
     console.print(
         f"[green]✓ Logged in as [bold]{verified}[/bold].[/green] "
         f"Session persisted to {session_path}"
