@@ -21,6 +21,9 @@ from __future__ import annotations
 
 import difflib
 import logging
+import re
+import unicodedata
+from collections.abc import Sequence
 from datetime import date
 from typing import Any
 
@@ -53,6 +56,7 @@ from lotad.db.models import (
     songs,
     works,
 )
+from lotad.db.seeds.works import BOOKS
 from lotad.ingestion.touhoudb_models import (
     AlbumDetail,
     AlbumSummary,
@@ -233,38 +237,33 @@ def map_song_to_db(detail: SongDetail, conn: Connection) -> int:
     additional = [n.strip() for n in detail.additionalNames.split(",") if n.strip()]
     title_romanized = additional[0] if additional else None
 
-    # 1. Upsert the song row
+    values = {
+        "title": detail.name,
+        "title_romanized": title_romanized,
+        "duration_seconds": detail.lengthSeconds,
+        "has_lyrics": has_lyrics,
+        "is_original_composition": is_orig,
+        "song_type": song_type,
+        "publish_date": _parse_publish_date(detail.publishDate),
+        "notes": (detail.notes.all_text() or None) if detail.notes else None,
+        "touhoudb_url": f"https://touhoudb.com/S/{detail.id}",
+    }
+    changed = sa.or_(*(songs.c[key].is_distinct_from(value) for key, value in values.items()))
     stmt = (
         pg_insert(songs)
-        .values(
-            touhoudb_id=detail.id,
-            title=detail.name,
-            title_romanized=title_romanized,
-            duration_seconds=detail.lengthSeconds,
-            has_lyrics=has_lyrics,
-            is_original_composition=is_orig,
-            song_type=song_type,
-            publish_date=_parse_publish_date(detail.publishDate),
-            notes=detail.notes,
-            touhoudb_url=f"https://touhoudb.com/S/{detail.id}",
-        )
+        .values(touhoudb_id=detail.id, **values)
         .on_conflict_do_update(
             index_elements=["touhoudb_id"],
             set_={
-                "title": detail.name,
-                "title_romanized": title_romanized,
-                "duration_seconds": detail.lengthSeconds,
-                "has_lyrics": has_lyrics,
-                "is_original_composition": is_orig,
-                "song_type": song_type,
-                "publish_date": _parse_publish_date(detail.publishDate),
-                "notes": detail.notes,
-                "updated_at": sa.func.now(),
+                **values,
+                "updated_at": sa.case((changed, sa.func.now()), else_=songs.c.updated_at),
             },
         )
         .returning(songs.c.id)
     )
     song_id: int = conn.execute(stmt).scalar_one()
+
+    previous_links = _song_metadata_links(song_id, conn)
 
     # 2. Replace artist credits and character links.
     # Delete-then-reinsert (within the same transaction) ensures stale credits
@@ -277,8 +276,19 @@ def map_song_to_db(detail: SongDetail, conn: Connection) -> int:
     conn.execute(song_tags.delete().where(song_tags.c.song_id == song_id))
     _upsert_song_tags(detail.tags, song_id, conn)
 
+    if previous_links != _song_metadata_links(song_id, conn):
+        conn.execute(songs.update().where(songs.c.id == song_id).values(updated_at=sa.func.now()))
+
     logger.debug("Upserted song id=%d touhoudb_id=%d %r", song_id, detail.id, detail.name)
     return song_id
+
+
+def _song_metadata_links(song_id: int, conn: Connection) -> list[set[tuple[Any, ...]]]:
+    """Read owned associations so unchanged refreshes retain their timestamp."""
+    return [
+        {tuple(row) for row in conn.execute(sa.select(table).where(table.c.song_id == song_id))}
+        for table in (song_artists, song_characters, song_tags)
+    ]
 
 
 def _upsert_song_character(
@@ -535,6 +545,8 @@ def link_song_originals(
     song_id: int,
     original_touhoudb_ids: list[int],
     conn: Connection,
+    *,
+    is_manual: bool = False,
 ) -> list[int]:
     """
     For each TouhouDB original song ID in ``original_touhoudb_ids``, find the
@@ -549,10 +561,8 @@ def link_song_originals(
     ``touhoudb_id = NULL``.  Once ``lotad originals scrape`` has been run,
     ``touhoudb_id`` is populated and this function will correctly link songs.
     """
-    from lotad.db.models import song_originals  # avoid circular at module level
-
     linked: list[int] = []
-    for tdb_id in original_touhoudb_ids:
+    for tdb_id in dict.fromkeys(original_touhoudb_ids):
         row = conn.execute(
             sa.select(original_songs.c.id).where(original_songs.c.touhoudb_id == tdb_id)
         ).one_or_none()
@@ -561,8 +571,11 @@ def link_song_originals(
             continue
         conn.execute(
             pg_insert(song_originals)
-            .values(song_id=song_id, original_song_id=row.id)
-            .on_conflict_do_nothing()
+            .values(song_id=song_id, original_song_id=row.id, is_manual=is_manual)
+            .on_conflict_do_update(
+                index_elements=["song_id", "original_song_id"],
+                set_={"is_manual": sa.or_(song_originals.c.is_manual, sa.literal(is_manual))},
+            )
         )
         linked.append(row.id)
     return linked
@@ -580,10 +593,57 @@ _DISC_TYPE_TO_MEDIA_TYPE: dict[str, MediaType] = {
     # ZUN's standalone music CDs (Ghostly Field Club series, etc.) appear as
     # "Album" or "Other" disc types on TouhouDB.
     "album": MediaType.MUSIC_CD,
-    "single": MediaType.MUSIC_CD,
-    "ep": MediaType.MUSIC_CD,
+    # EP and Single also describe book soundtracks; their year does not identify a work.
     "other": MediaType.MUSIC_CD,
 }
+
+# EPs/Singles do not establish media type, so require stronger title evidence than year matching.
+_EP_TITLE_MATCH_THRESHOLD = 0.8
+
+
+def _normalize_work_name(name: str) -> str:
+    normalized = unicodedata.normalize("NFKC", name).casefold()
+    return re.sub(r"[\W_]+", " ", normalized).strip()
+
+
+def _match_ep_work(album: AlbumSummary, candidates: Sequence[Any]) -> int | None:
+    names = {
+        _normalize_work_name(name)
+        for name in [album.name, album.defaultName, *album.additionalNames.split(",")]
+        if name
+    }
+    year = album.releaseDate.year if album.releaseDate else None
+    ranked: list[tuple[tuple[float, int, bool], int]] = []
+    for work in candidates:
+        if work.media_type not in {MediaType.BOOK, MediaType.MUSIC_CD}:
+            continue
+        title = _normalize_work_name(work.name)
+        if not title:
+            continue
+        # Japanese prefixes and edition suffixes often surround the English book title.
+        contained = any(f" {title} " in f" {name} " for name in names)
+        similarity = max(
+            (difflib.SequenceMatcher(None, title, name).ratio() for name in names), default=0.0
+        )
+        score = 1.0 if contained else similarity
+        if score >= _EP_TITLE_MATCH_THRESHOLD:
+            ranked.append(
+                (
+                    (
+                        score,
+                        len(title) if contained else 0,
+                        year is not None and work.release_year == year,
+                    ),
+                    work.id,
+                )
+            )
+    if not ranked:
+        return None
+    best = max(rank for rank, _ in ranked)
+    matches = [work_id for rank, work_id in ranked if rank == best]
+    # Equal title evidence needs a unique year match; never pick whichever DB row arrived first.
+    return matches[0] if len(matches) == 1 else None
+
 
 # Maps TouhouDB tag urlSlug values to stage integers.
 # 0=title theme, 1-6=stage N, 7=extra stage, 8=ending theme, 9=staff roll.
@@ -617,13 +677,14 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
     Writes back the matched TouhouDB album ID to ``works.touhoudb_id`` on first match.
 
     Strategy:
-    0. Fast path: if ``works.touhoudb_id`` already matches any album in the list,
-       return that work immediately (no heuristics needed on re-runs).
-    1. Sort the song's albums by release date (oldest first).
+    0. Sort the song's albums by release date (oldest first).
+    1. Prefer verified book identities, then stored album IDs, in release order.
+       A known book missing from the works table returns None until seeded.
     2. Map the oldest album's ``discType`` to our ``media_type`` via
        ``_DISC_TYPE_TO_MEDIA_TYPE``.  If a mapping exists and we have a release
        year, filter works by **both** ``media_type`` and ``release_year``.
-       This prevents cross-type collisions (e.g. a music CD year matching a game).
+       EP/Single releases instead require a strong book/CD title match, with year
+       used only to break ties. Ambiguous matches are left unresolved.
        - Exactly 1 match → done.
        - Multiple matches → name-similarity tiebreak (rare for music CDs; can
          happen for games with two releases in the same year).
@@ -637,8 +698,6 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
     if not albums:
         return None
 
-    album_ids = {a.id for a in albums}
-
     # Fetch all works once (including touhoudb_id for fast-path lookup)
     all_works = conn.execute(
         sa.select(
@@ -648,24 +707,44 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
     if not all_works:
         return None
 
-    # Strategy 0: fast path — touhoudb_id already stored on a work
-    for w in all_works:
-        if w.touhoudb_id and w.touhoudb_id in album_ids:
-            return w.id
+    # Prefer the earliest known release over an incidental later reissue.
+    sorted_albums = sorted(
+        albums,
+        key=lambda a: (
+            (
+                a.releaseDate.year or 9999,
+                a.releaseDate.month or 12,
+                a.releaseDate.day or 31,
+            )
+            if a.releaseDate
+            else (9999, 12, 31)
+        ),
+    )
+    book_albums = {row["touhoudb_id"]: row for row in BOOKS if "touhoudb_id" in row}
+    for album in sorted_albums:
+        if book := book_albums.get(album.id):
+            # Even before reseeding, never reuse a stale heuristic mapping for a known book.
+            return next(
+                (
+                    w.id
+                    for w in all_works
+                    if w.name == book["name"] and w.media_type == MediaType.BOOK
+                ),
+                None,
+            )
+        for w in all_works:
+            if w.touhoudb_id == album.id:
+                return w.id
 
-    # Sort albums by release year ascending, picking the oldest
-    def _sort_key(a: AlbumSummary) -> int:
-        if a.releaseDate and a.releaseDate.year:
-            return a.releaseDate.year
-        return 9999
-
-    sorted_albums = sorted(albums, key=_sort_key)
     oldest = sorted_albums[0]
 
     release_year = oldest.releaseDate.year if oldest.releaseDate else None
     album_name = oldest.defaultName or oldest.name
 
     matched_work_id: int | None = None
+    is_ep = oldest.discType.lower() in {"ep", "single"}
+    if is_ep:
+        matched_work_id = _match_ep_work(oldest, all_works)
 
     # Strategy 1: year + media_type match (type-safe — no cross-type collisions)
     expected_media_type = _DISC_TYPE_TO_MEDIA_TYPE.get(oldest.discType.lower())
@@ -693,7 +772,7 @@ def match_work_for_song(albums: list[AlbumSummary], conn: Connection) -> int | N
             matched_work_id = best.id
 
     # Strategy 2: difflib name match across all works
-    if matched_work_id is None and album_name:
+    if matched_work_id is None and album_name and not is_ep:
         best_ratio = 0.0
         best_work_id: int | None = None
         for w in all_works:
@@ -995,7 +1074,7 @@ def ingest_song_from_llm_classification(
         if orig_row is not None:
             conn.execute(
                 pg_insert(song_originals)
-                .values(song_id=song_id, original_song_id=orig_row[0])
+                .values(song_id=song_id, original_song_id=orig_row[0], is_manual=True)
                 .on_conflict_do_nothing()
             )
             logger.debug("Linked original_song id=%d to stub song %d", orig_row[0], song_id)

@@ -692,7 +692,7 @@ Each bullet below corresponds to roughly one implementable unit of work (think: 
 - [x] Implement `lotad tasks show <id>` — full task detail with data payload formatted per task_type
 - [x] Implement `lotad tasks resolve <id>` — guided interactive prompt per task_type; writes resolution data to DB; sets status = RESOLVED + resolved_at
 - [x] Implement `lotad tasks dismiss <id>` — sets status = DISMISSED (used for false positives)
-- [x] Task types implemented: `FILL_MISSING_INFO`, `DEDUPLICATE_SONGS`, `INGEST_FAILED`, `DROPPED_VIDEO` — with runbook-style resolution prompts. `MISSING_CIRCLE` was removed (most songs do not have circle directly on the song object; it is instead tied to the albums model). `MISSING_LYRICIST` and `REVIEW_CHARACTER_MAPPING` resolution prompts still pending.
+- [x] Task types implemented: `FILL_MISSING_INFO`, `DEDUPLICATE_SONGS`, `INGEST_FAILED`, `DROPPED_VIDEO` — with runbook-style resolution prompts. `MISSING_CIRCLE` was removed (most songs do not have circle directly on the song object; it is instead tied to the albums model). `MISSING_LYRICIST` also has a guided resolver. Wiki-generated `REVIEW_CHARACTER_MAPPING` and `FILL_MISSING_INFO` tasks have dedicated wizards (see M5); other character-mapping producers still use the generic resolver.
 
 **Metadata integrity checks (added to ingest pipeline)**
 - [x] Duration mismatch check: if YouTube `duration_seconds` vs TouhouDB `duration_seconds` differ by >20%, create `SUSPICIOUS_METADATA` task (do not block the write)
@@ -709,23 +709,23 @@ Each bullet below corresponds to roughly one implementable unit of work (think: 
 - [x] Work matching for original song scrape: fast-path via `works.touhoudb_id`; year+`media_type` filter (prevents cross-type collisions); difflib name-similarity tiebreak (threshold ≥ 0.6); writes back `touhoudb_id` on first heuristic match
 - [x] Seed Seihou games (Shuusou Gyoku `touhoudb_id=28`, Kioh Gyoku `touhoudb_id=136`) and missing books (Bohemian Archive in Japanese Red 2005; Strange and Bright Nature Deity vols 1–3 2008–2009)
 
-**Data quality backfill** *(planned — to be tackled alongside the character mapper below, since both require external sources beyond TouhouDB)*
+**Data quality backfill and wiki review** *(partially complete)*
 
-- [ ] **Eastern Story original chain backfill** — ~85% of songs were ingested before the `resolve_original_chain` exception for テーマ・オブ・イースタンストーリー (TouhouDB ID 2445, internal `original_songs.id` 112) was added. Their `song_originals` rows link only to 112 where they should also link to the intermediate ZUN original (e.g. Necrofantasia).
-  - New CLI command: `lotad originals backfill-eastern-story [--dry-run]` in `lotad/cli/originals.py`
-  - Query all songs whose `song_originals` exclusively links to the `original_songs` row with `touhoudb_id=2445`; for each song that has a `touhoudb_id`, call `resolve_original_chain` and upsert new `song_originals` rows (existing 112 link kept, parent original added)
-  - Songs without a `touhoudb_id` (LLM/manually resolved) are logged as skipped — they require separate manual re-resolution
+- [x] **Original-source traversal and targeted catalog repair** — #53 fixes medley/source traversal, including intermediate originals in Eastern Story chains. `lotad originals scrape --song-id <touhoudb_id>` (repeatable; supports `--dry-run`) fills explicitly verified catalog gaps, including official arrangements. `lotad sync refresh-metadata` can repair affected songs' associations. These replace the proposed dedicated `backfill-eastern-story` command; a full historical-data repair is not asserted here. Songs without TouhouDB IDs still need manual resolution.
+- [x] **Stage and boss backfill** — `lotad originals enrich --game <abbreviation> [--dry-run] [--browser]` parses Touhou Wiki music listings and spell-card indexes for 21 configured games. Browser transport supports user-assisted access when direct HTTP is blocked. Split routes and Extra/Phantasm pages are distinguished even where their DB stage numbers coincide. Title, ending, and staff-roll categories are retained; unused, score, name-entry, and game-over entries are skipped. Coverage is limited to configured games.
+- [x] **Wiki character evidence and review tasks** — explicit character headings supply HIGH-confidence links; stage spell-card owners supply MEDIUM-confidence candidates with review tasks. Unresolved names also surface for review; matching uses DB names/aliases. Versus-game headings work without inventing stages or boss flags. This implements wiki-based mapping rather than the proposed `character_works`/LLM mapper below.
+- [x] **Interactive character review** — `lotad tasks resolve <id>` confirms or replaces the exact character set (including an empty set), promotes confirmed links to HIGH, and preserves manual decisions on later enrichment runs.
+- [x] **Missing-theme resolution** — choose a same-work original or search/browse eligible older-work originals (games, music CDs, and books) with pagination. Canonical matches preserve the base original's metadata and are reused on reruns. Multiple source themes mapped to one original share pending character review and retain source evidence. Eligibility uses strict canonical order when both works are games with a canonical order; otherwise release year is inclusive (`<=`), with unknown dates excluded.
 
-- [ ] **`original_songs.stage` backfill** — TouhouDB stage tags are only present on ~20–30% of songs; the remainder land with `stage = NULL`. Backfill by scraping Touhou Wiki track listings (`https://en.touhouwiki.net/wiki/<Game>/Music`) which have authoritative stage→track mappings for every game.
-- [ ] **`original_songs.is_boss` backfill** — TouhouDB does not differentiate boss themes from stage themes; `is_boss` is currently always `false`. Backfill from the same Touhou Wiki track listings (boss themes are explicitly labelled).
-- [ ] **`original_song_characters` confidence upgrade** — characters are currently seeded at `confidence=MEDIUM` from TouhouDB's character artist associations, which are sparse and sometimes wrong. Once `is_boss` and `stage` are backfilled, run the full `CharacterMapper` rules (boss rule → `HIGH`, stage rule → `MEDIUM` with task, LLM fallback → `LOW` with task) to replace the TouhouDB-seeded rows with higher-quality assignments and generate `REVIEW_CHARACTER_MAPPING` tasks for ambiguous cases.
+**Remaining character-mapper scope** *(not implemented by wiki enrichment)*
 
-- [ ] Implement `lotad/agents/character_mapper.py` — `CharacterMapper.populate_all()` iterates all `original_songs`, maps each to characters via rules + LLM fallback
-- [ ] Boss theme rule: `original_songs.is_boss = true` → look up the character whose `character_works` entry has `appearance_type = BOSS` and `work_id` matches — auto-assign with `confidence = HIGH`
-- [ ] Stage theme rule: stage theme (non-boss, not extra stage) → look up characters on that stage across all appearances — assign all with `confidence = MEDIUM`; surface `REVIEW_CHARACTER_MAPPING` task *(note: `is_extra_stage` column was dropped in migration 0006; extra stage is now encoded as `stage = 7`)*
-- [ ] LLM fallback: for ambiguous or unnamed songs (e.g. staff roll themes, menu music), call Claude API with the song name + game name and a list of characters from that game; assign with `confidence = LOW`; always surface task
-- [ ] Extra-stage and final boss handling: assign both stage theme and boss theme characters when applicable (e.g. Last Remote → Sanae + Koishi)
+- [ ] **Deferred / P2:** Implement `lotad/agents/character_mapper.py` — `CharacterMapper.populate_all()` iterates all `original_songs`, maps each to characters via rules + LLM fallback
+- [ ] **Deferred / P2:** Boss theme rule: `original_songs.is_boss = true` → look up the character whose `character_works` entry has `appearance_type = BOSS` and `work_id` matches — auto-assign with `confidence = HIGH`
+- [ ] **Deferred / P2:** Stage theme rule: stage theme (non-boss, not extra stage) → look up characters on that stage across all appearances — assign all with `confidence = MEDIUM`; surface `REVIEW_CHARACTER_MAPPING` task *(note: `is_extra_stage` column was dropped in migration 0006; extra stage is now encoded as `stage = 7`)*
+- [ ] **Deferred / P2:** LLM fallback: for ambiguous or unnamed songs (e.g. staff roll themes, menu music), call Claude API with the song name + game name and a list of characters from that game; assign with `confidence = LOW`; always surface task
+- [ ] **Deferred / P2:** Extra-stage and final boss handling: assign both stage theme and boss theme characters when applicable (e.g. Last Remote → Sanae + Koishi)
 - [ ] Hifuu CD tracks: default-assign Maribel + Renko unless name strongly implies a specific character
+- [ ] Explore the feasibility and necessity of character mapping for decimal games, such as Double Spoiler and Impossible Spell Card; assess source coverage and whether theme-to-character associations are meaningful before implementing support.
 - [ ] Original composition songs (`is_original_composition = true`): assign characters via `song_characters` join instead of `original_song_characters` (requirement 6.8)
 
 **Normalization metrics**
@@ -756,18 +756,18 @@ Each bullet below corresponds to roughly one implementable unit of work (think: 
 
 ---
 
-#### Milestone 7 — Sync and Medium Priority Foundation *(~2 weeks)*
+#### Milestone 7 — Sync and Medium Priority Foundation *(In Progress)*
 
-**Incremental playlist sync**
-- [ ] Implement `lotad/sync/playlist_sync.py` — `PlaylistSyncer.sync(playlist_id)` fetches current playlist from YouTube API, diffs against `playlist_songs` where `removed_at IS NULL`
-- [ ] New video detected → run full ingest pipeline for that video
-- [ ] Video moved to different playlist (same video_id, different playlist) → update `playlist_songs` (set `removed_at` on old, insert new)
-- [ ] Video removed from all playlists → set `removed_at = now()`, create `DROPPED_VIDEO` task
-- [ ] `lotad sync --all` — sync all 5 playlists; `lotad sync --playlist <name>` for single playlist
+**Incremental playlist sync** *(shipped in #49)*
+- [x] `lotad/sync/playlist_sync.py` reconciles additions, moves, replacements, removals, and unavailable videos. Limited snapshots do not trigger removals.
+- [x] New videos run through ingestion; composite uploads retain all track associations. Stub retries can promote newly matched songs while preserving dependencies and task history.
+- [x] Cross-playlist moves are reconciled when both playlists participate in the same run.
+- [x] Missing eval entries move to the zero-weight unsaved playlist; missing higher-rated entries create review tasks. Deleted/private placeholders create review tasks while retaining known metadata. Removing an already-unavailable entry soft-deletes the association and resolves its task.
+- [x] `lotad sync all` and `lotad sync playlist <name|youtube_id>` (actual command syntax replaces the proposed flags).
 
-**TouhouDB metadata refresh**
-- [ ] `lotad/sync/metadata_refresh.py` — for each song with a `touhoudb_id`, re-fetch from TouhouDB API and apply updates (fields that changed get overwritten); `updated_at` touched only on actual change
-- [ ] Scheduled daily via Windows Task Scheduler alongside playlist sync
+**TouhouDB metadata refresh** *(manual command shipped in #49)*
+- [x] `lotad sync refresh-metadata` selects songs by repeatable `--song-id`, CSV, preset filter, or all refreshable songs; supports dry run. Refresh reconciles resolved upstream originals while preserving manual/stub-derived links, and updates timestamps only when stored values or relevant associations change. Failed/incomplete source traversal rolls back; missing catalog entries retain existing links and create review tasks.
+- [ ] Scheduled daily via Windows Task Scheduler alongside playlist sync — scheduling remains deferred.
 
 **Google Sheets migration (The Trove + Available CDs)**
 - [ ] Implement `lotad/sync/sheets_importer.py` — authenticate with `gspread` service account; read The Trove sheet; upsert into `physical_albums` + `physical_tracks`

@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import sys
 from decimal import Decimal
+from typing import Any
 
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import Connection, Engine, insert, or_, select
 
 from lotad.db.models import works
 from lotad.db.session import get_engine
@@ -390,7 +391,7 @@ SEIHOU_GAMES = [
 ]
 
 
-BOOKS = [
+BOOKS: list[dict[str, Any]] = [
     {
         "name": "Curiosities of Lotus Asia",
         "short_name": "CoLA",
@@ -403,6 +404,7 @@ BOOKS = [
         "short_name": "SSiB",
         "media_type": "BOOK",
         "release_year": 2007,
+        "touhoudb_id": 72,
         "notes": "Manga; Watatsuki sisters first appear",
     },
     {
@@ -417,6 +419,7 @@ BOOKS = [
         "short_name": "PMiSS",
         "media_type": "BOOK",
         "release_year": 2006,
+        "touhoudb_id": 95,
         "notes": "Guidebook; Hieda no Akyuu introduced",
     },
     {
@@ -424,6 +427,7 @@ BOOKS = [
         "short_name": "GoM",
         "media_type": "BOOK",
         "release_year": 2009,
+        "touhoudb_id": 223,
         "notes": "Guidebook",
     },
     {
@@ -438,6 +442,7 @@ BOOKS = [
         "short_name": "FS",
         "media_type": "BOOK",
         "release_year": 2012,
+        "touhoudb_id": 163,
         "notes": "Manga",
     },
     {
@@ -488,18 +493,23 @@ BOOKS = [
         "short_name": "BAiJR",
         "media_type": "BOOK",
         "release_year": 2005,
+        "touhoudb_id": 30,
         "notes": "Bunbunmaru Shinbun newspaper anthology; includes original ZUN tracks",
     },
-    # Three Fairies manga (Strange and Bright Nature Deity arc) — TouhouDB stores
-    # the three tankōbon volumes as separate albums.
-    # NOTE: if TouhouDB names these without volume numbers, the difflib matcher
-    # will attribute all volumes to the first (2008) entry. Add touhoudb_ids once
-    # confirmed to switch to the deterministic fast-path.
+    # Book soundtracks are EPs/Singles on TouhouDB; verified album IDs avoid CD/year guesses.
+    {
+        "name": "Eastern and Little Nature Deity",
+        "short_name": "EaLND",
+        "media_type": "BOOK",
+        "release_year": 2007,
+        "touhoudb_id": 58,
+    },
     {
         "name": "Strange and Bright Nature Deity",
         "short_name": "SaBND",
         "media_type": "BOOK",
         "release_year": 2008,
+        "touhoudb_id": 60,
         "notes": "Three Fairies manga volume 1",
     },
     {
@@ -507,6 +517,7 @@ BOOKS = [
         "short_name": "SaBND2",
         "media_type": "BOOK",
         "release_year": 2009,
+        "touhoudb_id": 61,
         "notes": "Three Fairies manga volume 2",
     },
     {
@@ -514,9 +525,62 @@ BOOKS = [
         "short_name": "SaBND3",
         "media_type": "BOOK",
         "release_year": 2009,
+        "touhoudb_id": 62,
         "notes": "Three Fairies manga volume 3",
     },
+    {
+        "name": "Oriental Sacred Place Volume 1",
+        "short_name": "OSP",
+        "media_type": "BOOK",
+        "release_year": 2010,
+        "touhoudb_id": 516,
+    },
+    {
+        "name": "Oriental Sacred Place Volume 2",
+        "short_name": "OSP2",
+        "media_type": "BOOK",
+        "release_year": 2011,
+        "touhoudb_id": 517,
+    },
+    {
+        "name": "Oriental Sacred Place Volume 3",
+        "short_name": "OSP3",
+        "media_type": "BOOK",
+        "release_year": 2012,
+        "touhoudb_id": 518,
+    },
 ]
+
+
+def seed_rows(conn: Connection, rows: list[dict[str, Any]]) -> tuple[int, int]:
+    inserted = updated = 0
+    for row in rows:
+        if "touhoudb_id" in row:
+            # Explicit catalog identities supersede album IDs guessed by older scrapes.
+            conn.execute(
+                works.update()
+                .where(
+                    works.c.touhoudb_id == row["touhoudb_id"],
+                    or_(works.c.name != row["name"], works.c.media_type != row["media_type"]),
+                )
+                .values(touhoudb_id=None)
+            )
+        existing = conn.execute(
+            select(works.c.id, works.c.touhoudb_id).where(
+                works.c.name == row["name"], works.c.media_type == row["media_type"]
+            )
+        ).first()
+        if not existing:
+            conn.execute(insert(works).values(**row))
+            inserted += 1
+        elif "touhoudb_id" in row and existing.touhoudb_id != row["touhoudb_id"]:
+            conn.execute(
+                works.update()
+                .where(works.c.id == existing.id)
+                .values(touhoudb_id=row["touhoudb_id"])
+            )
+            updated += 1
+    return inserted, updated
 
 
 def seed(engine: Engine | None = None) -> None:
@@ -524,28 +588,8 @@ def seed(engine: Engine | None = None) -> None:
         engine = get_engine()
 
     all_works = GAMES + SEIHOU_GAMES + MUSIC_CDS + BOOKS
-    inserted = 0
-    updated = 0
-
     with engine.begin() as conn:
-        for row in all_works:
-            # Idempotent: skip if already present (match on name + media_type)
-            existing = conn.execute(
-                select(works.c.id, works.c.touhoudb_id).where(
-                    (works.c.name == row["name"]) & (works.c.media_type == row["media_type"])
-                )
-            ).first()
-            if not existing:
-                conn.execute(insert(works).values(**row))
-                inserted += 1
-            elif "touhoudb_id" in row and existing.touhoudb_id is None:
-                # Back-fill touhoudb_id if the row exists but lacks it
-                conn.execute(
-                    works.update()
-                    .where(works.c.id == existing.id)
-                    .values(touhoudb_id=row["touhoudb_id"])
-                )
-                updated += 1
+        inserted, updated = seed_rows(conn, all_works)
 
     print(
         f"Seeded works: {inserted} new rows, {updated} updated "
