@@ -86,6 +86,7 @@ class AlbumSummary(_Base):
     discType: str = "Album"
     # Additional fields returned when albums appear in a song's album list
     defaultName: str = ""
+    additionalNames: str = ""
     releaseDate: ReleaseDate | None = None
     catalogNumber: str | None = None
     # Album-level artist string — "Circle, CircleRomanized feat. various"

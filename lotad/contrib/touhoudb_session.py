@@ -1,31 +1,19 @@
-"""Authenticated session for TouhouDB write endpoints.
+"""Cookie authentication and Origin headers for TouhouDB's deployed API.
 
-TouhouDB (a VocaDB instance) protects edit endpoints with two layers:
-
-1. **ASP.NET cookie auth** issued by ``POST /api/users/login``. The server
-   replies with a ``Set-Cookie: .AspNetCore.Cookies=…`` header which we have
-   to send back on every subsequent request.
-2. **Anti-forgery token** fetched from ``GET /api/antiforgery/token``. The
-   server sets an ``XSRF-TOKEN`` cookie; we also have to echo the value back
-   in a ``requestVerificationToken`` request header on every state-changing
-   POST. Header-cookie double-submit is the framework's CSRF defense.
-
-Edit endpoints additionally check the ``Origin`` header against an allow-list
-(``[OriginHeaderCheck]`` attribute on the controller), so we send
-``Origin: https://touhoudb.com`` on every authenticated call.
-
-The session deliberately does NOT use ``hishel`` caching that the read-side
-client relies on — caching auth/identity endpoints would be a footgun, and the
-single-user write flow benefits little from it anyway.
+The deployed web client logs in with JSON and uses the resulting cookie for
+edits. It does not fetch an antiforgery token. See docs/touhoudb-contrib.md
+for the observed service behavior and read-only verification commands.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from http.cookiejar import Cookie
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 from urllib.parse import urlparse
 
@@ -45,13 +33,12 @@ class SessionNotLoaded(Exception):
 
 
 class TouhouDBSession:
-    """Cookie + antiforgery-token holder for authenticated TouhouDB calls.
+    """Cookie session for authenticated TouhouDB calls.
 
     Lifecycle::
 
         async with TouhouDBSession.from_settings(settings) as session:
             await session.login(username, password)
-            await session.fetch_antiforgery_token()
             await session.verify()              # confirms cookie is valid
             session.save(settings.touhoudb_session_path)
 
@@ -63,7 +50,6 @@ class TouhouDBSession:
     """
 
     _LOGIN_PATH = "/users/login"
-    _ANTIFORGERY_PATH = "/antiforgery/token"
     _CURRENT_USER_PATH = "/users/current"
 
     def __init__(
@@ -78,7 +64,6 @@ class TouhouDBSession:
         self._timeout = timeout
         self._user_agent = user_agent
         self._http: httpx.AsyncClient | None = None
-        self._xsrf_token: str | None = None
         self._username: str | None = None
 
     @classmethod
@@ -103,6 +88,7 @@ class TouhouDBSession:
         self._http = httpx.AsyncClient(
             base_url=self._base_url,
             timeout=self._timeout,
+            follow_redirects=False,
             headers={
                 "User-Agent": self._user_agent,
                 "Accept": "application/json",
@@ -126,13 +112,15 @@ class TouhouDBSession:
     def username(self) -> str | None:
         return self._username
 
-    def auth_headers(self) -> dict[str, str]:
-        """Headers required for state-changing requests (POST/PUT/DELETE)."""
-        if not self._xsrf_token:
-            raise SessionNotLoaded(
-                "Anti-forgery token missing — call fetch_antiforgery_token() or load() first"
-            )
-        return {"requestVerificationToken": self._xsrf_token}
+    async def request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        """Reject expired authentication before interpreting an API response."""
+        response = await self.http.request(method, path, **kwargs)
+        location = urlparse(response.headers.get("location", "")).path.rstrip("/").lower()
+        if response.status_code == 401 or (response.is_redirect and location == "/user/login"):
+            self._username = None
+            raise AuthenticationError("Session expired; run 'lotad contrib login' again.")
+        response.raise_for_status()
+        return response
 
     async def login(self, username: str, password: str, *, keep_logged_in: bool = True) -> None:
         """POST /api/users/login. Cookie jar gains the auth cookie on success."""
@@ -141,42 +129,23 @@ class TouhouDBSession:
             "password": password,
             "keepLoggedIn": keep_logged_in,
         }
+        self._username = None
+        self.http.cookies.clear()
         response = await self.http.post(self._LOGIN_PATH, json=body)
-        if response.status_code != 200:
-            # Avoid logging the password; surface the API's terse error if any.
-            raise AuthenticationError(
-                f"Login failed for {username!r}: HTTP {response.status_code} "
-                f"{response.text[:200]!r}"
-            )
-        self._username = username
-
-    async def fetch_antiforgery_token(self) -> None:
-        """GET /api/antiforgery/token. Stores the XSRF-TOKEN cookie value."""
-        response = await self.http.get(self._ANTIFORGERY_PATH)
-        # The endpoint returns 204 No Content; the token rides on the
-        # Set-Cookie header. httpx merges it into self.http.cookies for us.
         if response.status_code not in (200, 204):
-            raise AuthenticationError(
-                f"Failed to fetch antiforgery token: HTTP {response.status_code}"
-            )
-        token = self.http.cookies.get("XSRF-TOKEN")
-        if not token:
-            raise AuthenticationError(
-                "Antiforgery endpoint did not set XSRF-TOKEN cookie; "
-                "is the base URL correct and reachable?"
-            )
-        self._xsrf_token = token
+            raise AuthenticationError(f"Login failed for {username!r}: HTTP {response.status_code}")
+        await self.verify()
 
     async def verify(self) -> str:
-        """GET /api/users/current. Returns the verified username; raises on 401."""
-        response = await self.http.get(self._CURRENT_USER_PATH)
-        if response.status_code == 401:
-            raise AuthenticationError("Session is not authenticated (HTTP 401)")
-        response.raise_for_status()
-        data = response.json()
-        name = data.get("name") or data.get("Name")
-        if not name:
-            raise AuthenticationError(f"Unexpected /users/current response shape: {data!r}")
+        """Return the authenticated identity from the real API."""
+        response = await self.request("GET", self._CURRENT_USER_PATH)
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise AuthenticationError("Identity endpoint did not return JSON") from exc
+        name = data.get("name") if isinstance(data, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            raise AuthenticationError("Identity endpoint did not return a username")
         self._username = name
         return name
 
@@ -185,12 +154,9 @@ class TouhouDBSession:
     # ------------------------------------------------------------------
 
     def save(self, path: str | Path) -> None:
-        """Write the cookie jar + antiforgery token to ``path`` as JSON.
-
-        The file contains an authentication cookie — treat it as a secret. We
-        deliberately do not chmod here (no-op on Windows anyway); the user
-        controls the cache directory's permissions.
-        """
+        """Atomically save session cookies with owner-only file permissions."""
+        if not self._username or not self.http.cookies:
+            raise SessionNotLoaded("Log in and verify the session before saving it")
         cookies: list[dict[str, Any]] = []
         for cookie in self.http.cookies.jar:
             cookies.append(
@@ -205,13 +171,19 @@ class TouhouDBSession:
             )
         payload = {
             "cookies": cookies,
-            "xsrf_token": self._xsrf_token,
             "username": self._username,
             "saved_at": int(time.time()),
         }
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        with NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as handle:
+            temporary = Path(handle.name)
+            try:
+                json.dump(payload, handle, indent=2)
+                handle.close()
+                os.replace(temporary, path)
+            finally:
+                temporary.unlink(missing_ok=True)
         logger.debug("Wrote TouhouDB session to %s", path)
 
     def load(self, path: str | Path) -> None:
@@ -219,15 +191,17 @@ class TouhouDBSession:
         path = Path(path)
         if not path.exists():
             raise SessionNotLoaded(f"No saved session at {path}. Run `lotad contrib login` first.")
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        for entry in payload.get("cookies", []):
-            self.http.cookies.jar.set_cookie(_make_cookie(entry))
-        self._xsrf_token = payload.get("xsrf_token")
-        self._username = payload.get("username")
-        if not self._xsrf_token:
-            raise SessionNotLoaded(
-                f"Session file {path} missing antiforgery token; re-run `lotad contrib login`."
-            )
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            cookies = [_make_cookie(entry) for entry in payload["cookies"]]
+            if not cookies:
+                raise ValueError("Empty cookie jar")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise SessionNotLoaded(f"Cannot load session at {path}; log in again") from exc
+        self.http.cookies.clear()
+        for cookie in cookies:
+            self.http.cookies.jar.set_cookie(cookie)
+        self._username = None  # Identity is established only by a fresh verify().
 
 
 def _make_cookie(entry: dict[str, Any]) -> Cookie:

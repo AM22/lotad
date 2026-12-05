@@ -4,10 +4,29 @@ from __future__ import annotations
 
 import click
 
+from lotad.db.session import get_engine
+from lotad.tasks.wiki_review import add_local_character
+
 
 @click.group()
 def db() -> None:
     """Database management (migrations, seeding)."""
+
+
+@db.command("add-character")
+@click.option("--name", required=True, help="Character's name; an English name is valid.")
+@click.option("--romanized-name", help="Name used for wiki matching; defaults to --name.")
+@click.option("--first-work", help="First appearance work abbreviation, such as SoEW.")
+def add_character(name: str, romanized_name: str | None, first_work: str | None) -> None:
+    """Add a local character missing from the reference catalog."""
+    try:
+        with get_engine().begin() as conn:
+            character_id = add_local_character(
+                conn, name, romanized_name=romanized_name, first_work=first_work
+            )
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
+    click.echo(f"Added character #{character_id}: {name}")
 
 
 @db.command("seed-playlists")
