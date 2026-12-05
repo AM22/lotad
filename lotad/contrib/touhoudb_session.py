@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from lotad.config import Settings
+from lotad.config import TouhouDBSettings
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ class TouhouDBSession:
         self._username: str | None = None
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> TouhouDBSession:
+    def from_settings(cls, settings: TouhouDBSettings) -> TouhouDBSession:
         return cls(
             base_url=settings.touhoudb_base_url,
             timeout=settings.touhoudb_request_timeout,
@@ -187,7 +187,7 @@ class TouhouDBSession:
         logger.debug("Wrote TouhouDB session to %s", path)
 
     def load(self, path: str | Path) -> None:
-        """Restore cookie jar + antiforgery token from a file written by ``save()``."""
+        """Restore cookies from a file written by ``save()``."""
         path = Path(path)
         if not path.exists():
             raise SessionNotLoaded(f"No saved session at {path}. Run `lotad contrib login` first.")
