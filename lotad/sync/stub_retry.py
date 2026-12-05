@@ -100,6 +100,10 @@ async def retry_stub_song(
             conn=conn,
         )
         replace_stub_with_song(song_id, matched_song_id, conn)
+        # The canonical song can now see the stub's descriptions and local credits.
+        from lotad.ingestion.lyricist_recovery import recover_lyricist
+
+        recover_lyricist(conn, matched_song_id)
 
     logger.info(
         f"Stub-retry hit: stub song {song_id} → matched song {matched_song_id} "
@@ -187,6 +191,19 @@ def _merge_song_links(
                 .on_conflict_do_update(
                     index_elements=["song_id", "original_song_id"],
                     set_={"is_manual": True},
+                    where=table.c.is_manual.is_(False),
+                )
+            )
+        elif table is song_artists:
+            # Stub credits are local even when promoting rows created before provenance existed.
+            values["is_manual"] = True
+            values["provenance"] = values.get("provenance") or {"source": "local_stub"}
+            stmt = (
+                pg_insert(table)
+                .values(**values)
+                .on_conflict_do_update(
+                    index_elements=["song_id", "artist_id", "role"],
+                    set_={"is_manual": True, "provenance": values["provenance"]},
                     where=table.c.is_manual.is_(False),
                 )
             )

@@ -505,10 +505,13 @@ def _artist_string_score(candidate: SongDetail, circle_name: str) -> float:
     return _score_one(candidate.artistString)
 
 
-def _duration_score(candidate_seconds: int | None, video_seconds: int | None) -> float:
-    if candidate_seconds is None or video_seconds is None:
-        return 0.0
-    diff = abs(candidate_seconds - video_seconds) / max(candidate_seconds, 1)
+def _duration_score(candidate_seconds: int | None, video_seconds: int | None) -> float | None:
+    """Return no duration evidence unless both lengths are positive."""
+    if candidate_seconds is None or candidate_seconds <= 0:
+        return None
+    if video_seconds is None or video_seconds <= 0:
+        return None
+    diff = abs(candidate_seconds - video_seconds) / candidate_seconds
     if diff <= 0.10:
         return 1.0
     if diff <= 0.20:
@@ -575,17 +578,19 @@ def _score_song_candidate(
     album_q = classification.album_title or ""
     breakdown["album"] = _album_score(candidate, album_q) if album_q else 0.0
 
-    breakdown["duration"] = _duration_score(candidate.lengthSeconds, video_duration)
+    duration_score = _duration_score(candidate.lengthSeconds, video_duration)
+    breakdown["duration"] = duration_score if duration_score is not None else 0.0
 
     # Weighted sum — weights are empirically tuned on TouhouDB data.
     # Title dominates (0.35) because it's the most reliable LLM extraction.
     # Circle and album are secondary signals (0.25 / 0.20) that break ties.
     # Duration (0.20) catches wrong-song false positives (e.g. instrumentals vs. vocal cuts).
     # Missing fields drop their weight entirely so partial matches still score fairly.
+    # Zero/negative lengths represent unknown duration, not a mismatch or a match.
     weight_title = 0.35 if title_q else 0.0
     weight_circle = 0.25 if circle_q else 0.0
     weight_album = 0.20 if album_q else 0.0
-    weight_duration = 0.20
+    weight_duration = 0.20 if duration_score is not None else 0.0
 
     total_weight = weight_title + weight_circle + weight_album + weight_duration
     if total_weight == 0:

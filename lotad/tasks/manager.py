@@ -205,8 +205,10 @@ def create_task_idempotent(
             tasks.c.status == TaskStatus.OPEN,
         )
     if dedup_filter is not None:
-        existing = conn.execute(sa.select(tasks.c.id).where(dedup_filter)).first()
+        existing = conn.execute(sa.select(tasks.c.id, tasks.c.data).where(dedup_filter)).first()
         if existing:
+            if task_type == TaskType.MISSING_LYRICIST:
+                data = {**(existing.data or {}), **data}
             conn.execute(
                 tasks.update().where(tasks.c.id == existing[0]).values(title=title, data=data)
             )
@@ -396,32 +398,55 @@ def resolve_missing_lyricist(
     lyricist_name=None — accepted as unknown/uncredited; task resolved.
     lyricist_name set  — upsert artist, insert song_artists row.
     """
-    if lyricist_name:
-        # Upsert artist by name (no touhoudb_id)
-        artist_stmt = (
-            pg_insert(artists)
-            .values(
-                name=lyricist_name,
-                artist_type="INDIVIDUAL",
-            )
-            .on_conflict_do_nothing()
-            .returning(artists.c.id)
-        )
-        row = conn.execute(artist_stmt).one_or_none()
-        if row is None:
-            # Artist already exists — fetch ID
-            row = conn.execute(
-                sa.select(artists.c.id).where(artists.c.name == lyricist_name)
-            ).one_or_none()
-        if row is not None:
-            artist_id = row[0]
-            conn.execute(
-                pg_insert(song_artists)
-                .values(song_id=song_id, artist_id=artist_id, role=SongRole.LYRICIST)
-                .on_conflict_do_nothing()
-            )
-            merge_task_data(
-                conn, task_id, {"added_lyricist": lyricist_name, "artist_id": artist_id}
-            )
+    from lotad.ingestion.credit_parser import normalize_artist_name
+    from lotad.ingestion.lyricist_recovery import load_artist_lookup
 
+    # Serialize with automatic recovery and preserve task evidence on manual decisions.
+    conn.execute(sa.select(songs.c.id).where(songs.c.id == song_id).with_for_update()).one()
+    task = (
+        conn.execute(sa.select(tasks).where(tasks.c.id == task_id).with_for_update())
+        .mappings()
+        .one()
+    )
+    data = dict(task["data"] or {})
+    if lyricist_name:
+        matches = load_artist_lookup(conn).get(normalize_artist_name(lyricist_name), set())
+        if len(matches) > 1:
+            raise ValueError("That name matches multiple artists; use a unique stored name.")
+        if matches:
+            artist_id = next(iter(matches))
+        else:
+            # Only the explicit, confirmed manual action may create an artist.
+            artist_id = conn.execute(
+                artists.insert()
+                .values(name=lyricist_name, artist_type="INDIVIDUAL")
+                .returning(artists.c.id)
+            ).scalar_one()
+        conn.execute(
+            pg_insert(song_artists)
+            .values(
+                song_id=song_id,
+                artist_id=artist_id,
+                role=SongRole.LYRICIST,
+                is_manual=True,
+                provenance={"source": "task_resolution", "task_id": task_id},
+            )
+            .on_conflict_do_update(
+                index_elements=["song_id", "artist_id", "role"],
+                set_={
+                    "is_manual": True,
+                    "provenance": {"source": "task_resolution", "task_id": task_id},
+                },
+            )
+        )
+        data.update(
+            added_lyricist=lyricist_name, artist_id=artist_id, lyricist_review_decision="manual"
+        )
+        conn.execute(songs.update().where(songs.c.id == song_id).values(updated_at=sa.func.now()))
+    else:
+        data.update(
+            lyricist_review_decision="unknown",
+            accepted_lyricist_candidates=data.get("lyricist_candidates", []),
+        )
+    conn.execute(tasks.update().where(tasks.c.id == task_id).values(data=data))
     update_task_status(conn, task_id, TaskStatus.RESOLVED)

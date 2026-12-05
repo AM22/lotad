@@ -22,6 +22,7 @@ from lotad.cli.tasks._actions import (
 from lotad.cli.tasks._shared import _CONFIDENCE_COLOR, _fmt_duration, _get_data, console
 from lotad.db.models import playlist_songs as ps_table
 from lotad.db.session import get_engine
+from lotad.ingestion.lyricist_recovery import recover_lyricist
 from lotad.sync.playlist_sync import dismiss_dropped_video, resolve_dropped_video_to_unsaved
 from lotad.tasks import manager
 
@@ -438,6 +439,20 @@ def _resolve_missing_lyricist(task_id: int, ctx: dict[str, Any]) -> None:
     console.print(f"\n[bold]Resolving MISSING_LYRICIST #{task_id}[/bold]")
     console.print(f"Song: {song_title!r}  (id={song_id})")
     console.print()
+    with get_engine().begin() as conn:
+        recovery = recover_lyricist(conn, song_id)
+    if recovery.status != "needs_review":
+        console.print(f"[green]Task resolved: {recovery.status}.[/green]")
+        return
+    for candidate in recovery.candidates:
+        console.print(
+            f"  {candidate['name']} — {candidate['match_status']}\n"
+            f"    {candidate['source_line']}\n"
+            f"    https://www.youtube.com/watch?v={candidate['video_id']}",
+            markup=False,
+        )
+    if recovery.candidates:
+        console.print("Unresolved suggestions remain on this task; no artist was created.")
     console.print("[1] Add lyricist by name")
     console.print("[2] Mark as unknown / intentionally uncredited")
     console.print("[D] Dismiss (skip for now)")
@@ -447,8 +462,14 @@ def _resolve_missing_lyricist(task_id: int, ctx: dict[str, Any]) -> None:
     if choice == "1":
         name = click.prompt("Lyricist name")
         if click.confirm(f"Add lyricist {name!r} to song?", default=True):
-            with get_engine().begin() as conn:
-                manager.resolve_missing_lyricist(conn, task_id, lyricist_name=name, song_id=song_id)
+            try:
+                with get_engine().begin() as conn:
+                    manager.resolve_missing_lyricist(
+                        conn, task_id, lyricist_name=name, song_id=song_id
+                    )
+            except ValueError as exc:
+                console.print(str(exc), markup=False)
+                return
             console.print(f"[green]Added lyricist {name!r}. Task #{task_id} resolved.[/green]")
     elif choice == "2":
         if click.confirm("Mark lyricist as intentionally unknown?", default=True):

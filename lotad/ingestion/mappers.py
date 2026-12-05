@@ -265,10 +265,14 @@ def map_song_to_db(detail: SongDetail, conn: Connection) -> int:
 
     previous_links = _song_metadata_links(song_id, conn)
 
-    # 2. Replace artist credits and character links.
+    # 2. Replace upstream artist credits and character links, keeping local credits.
     # Delete-then-reinsert (within the same transaction) ensures stale credits
     # from a previous ingest are removed if TouhouDB data has changed.
-    conn.execute(song_artists.delete().where(song_artists.c.song_id == song_id))
+    conn.execute(
+        song_artists.delete().where(
+            song_artists.c.song_id == song_id, song_artists.c.is_manual.is_(False)
+        )
+    )
     conn.execute(song_characters.delete().where(song_characters.c.song_id == song_id))
     _upsert_song_artists(detail.artists, song_id, conn)
 
@@ -286,7 +290,15 @@ def map_song_to_db(detail: SongDetail, conn: Connection) -> int:
 def _song_metadata_links(song_id: int, conn: Connection) -> list[set[tuple[Any, ...]]]:
     """Read owned associations so unchanged refreshes retain their timestamp."""
     return [
-        {tuple(row) for row in conn.execute(sa.select(table).where(table.c.song_id == song_id))}
+        {
+            tuple(row)
+            for row in conn.execute(
+                # Source evidence is local-only JSON; upstream never rewrites it.
+                sa.select(*(c for c in table.c if c.name != "provenance")).where(
+                    table.c.song_id == song_id
+                )
+            )
+        }
         for table in (song_artists, song_characters, song_tags)
     ]
 
@@ -1024,7 +1036,13 @@ def ingest_song_from_llm_classification(
             ).scalar_one()
         conn.execute(
             pg_insert(song_artists)
-            .values(song_id=song_id, artist_id=artist_id, role=role)
+            .values(
+                song_id=song_id,
+                artist_id=artist_id,
+                role=role,
+                is_manual=True,
+                provenance={"source": "local_stub"},
+            )
             .on_conflict_do_nothing()
         )
 

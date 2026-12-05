@@ -3,6 +3,56 @@
 SQL queries and investigation steps for each task type. Run these against the
 Postgres database to gather context before resolving a task.
 
+## Recovering lyricist credits from stored descriptions
+
+Apply schema migration `0016` before running the updated application:
+
+```sh
+uv run alembic upgrade head
+```
+
+The local recovery command previews OPEN missing-lyricist tasks, oldest first.
+It reads stored YouTube descriptions and existing artist names; it makes no LLM,
+TouhouDB, or YouTube API calls. Preview does not write credits or task evidence.
+
+```sh
+uv run lotad tasks recover-lyricists
+uv run lotad tasks recover-lyricists --id 285
+uv run lotad tasks recover-lyricists --limit 100 --apply
+```
+
+`--apply` saves credits only when every parsed author name uniquely matches an
+existing artist's name or romanized name and all descriptions agree. Width,
+whitespace, and case are normalized; fuzzy matching and automatic artist creation
+are not used. Coauthor credits are applied together or left for review.
+Album/composite uploads and videos shared by multiple songs require manual review.
+
+Recognized labels include `Lyric:`, `Lyrics:`, `Lyricist:`, `Lyric by`, and `作詞:`,
+including fullwidth punctuation and combined roles. Empty lyric headings, prose,
+and translation credits are ignored. `歌詞:` is retained as a suggestion because it
+can introduce the lyrics themselves. Suggestions contain the parsed name, source
+line, video ID, matching artist IDs, and a reason such as `unknown_artist`,
+`ambiguous`, `unclear_track`, or `conflicting_descriptions`. They remain on the task
+for `tasks show` / `tasks resolve`; changed evidence is retained in task history.
+
+Initial ingestion and metadata refresh run the same recovery before creating a
+missing-lyricist task. The resolver also runs it before offering manual choices.
+Existing structured credits resolve stale tasks. Unknown artists leave tasks open;
+only the confirmed manual add action may create an artist. An explicit
+unknown/uncredited decision is respected while the parsed evidence is unchanged.
+
+Locally sourced credits carry `song_artists.is_manual` and `provenance`, survive
+TouhouDB refresh, and retain their source evidence. Migration `0016` also protects
+existing stub credits and manual lyricist credits identifiable from resolved tasks.
+Upstream credits continue to be replaced on refresh. Automatic recovery does not
+replace existing lyricist assignments; correct a mistaken local credit explicitly.
+
+Duration scoring also treats missing, zero, and negative lengths as unavailable
+evidence: the duration weight is omitted unless both lengths are positive. Known
+lengths still reward agreement and penalize mismatches. Existing saved match scores
+are not rewritten automatically. Cached-classification rematching is a separate
+future feature; `tasks enrich` still calls the classification model.
+
 
 ## Touhou Wiki enrichment with a browser
 
