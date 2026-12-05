@@ -8,9 +8,8 @@ Two-step round-trip per song:
    trip untouched.
 2. ``POST /api/songs/{id}`` accepts the mutated contract back as
    ``multipart/form-data`` with a single ``contract`` field whose value is
-   ``JSON.stringify(contract)``. Setting ``Status: "Draft"`` parks the edit
-   in the moderation queue so the operator can review on touhoudb.com
-   before it goes live.
+   ``JSON.stringify(contract)``. This publishes a live edit. Entry status
+   describes completeness, so it must be preserved when adding a PV.
 """
 
 from __future__ import annotations
@@ -25,10 +24,6 @@ from lotad.contrib.touhoudb_session import TouhouDBSession
 
 logger = logging.getLogger(__name__)
 
-# Mirrors VocaDb.Model.Domain.EntryStatus (Draft=0, Finished=1, Approved=2, Locked=4).
-# We always submit as Draft so a human reviews each edit on touhoudb.com.
-_STATUS_DRAFT = "Draft"
-
 # Mirrors VocaDb.Model.Domain.PVs.PVService — we only ever push YouTube PVs from LOTAD.
 _PV_SERVICE_YOUTUBE = "Youtube"
 
@@ -40,6 +35,10 @@ class PVAlreadyPresent(Exception):
         super().__init__(f"Song {song_id} already has YouTube PV(s): {existing_video_ids!r}")
         self.song_id = song_id
         self.existing_video_ids = existing_video_ids
+
+
+class SongChanged(Exception):
+    """The song changed after its proposed edit was reviewed."""
 
 
 class TouhouDBWriter:
@@ -54,9 +53,15 @@ class TouhouDBWriter:
 
     async def get_song_for_edit(self, song_id: int) -> dict[str, Any]:
         """Fetch the editable contract for a song. Round-trippable as-is."""
-        response = await self._session.http.get(f"/songs/{song_id}/for-edit")
-        response.raise_for_status()
-        contract: dict[str, Any] = response.json()
+        response = await self._session.request("GET", f"/songs/{song_id}/for-edit")
+        contract = response.json()
+        if (
+            not isinstance(contract, dict)
+            or contract.get("id") != song_id
+            or not isinstance(contract.get("pvs"), list)
+            or "status" not in contract
+        ):
+            raise ValueError(f"Invalid editable contract for song {song_id}")
         return contract
 
     async def submit_song_edit(
@@ -64,15 +69,19 @@ class TouhouDBWriter:
         contract: dict[str, Any],
         *,
         update_notes: str,
+        expected_contract: dict[str, Any] | None = None,
     ) -> int:
-        """POST a (mutated) song contract back as a Draft edit. Returns song id."""
+        """Publish an edit while preserving the supplied entry status."""
         contract = dict(contract)  # don't mutate caller's dict
-        contract["status"] = _STATUS_DRAFT
         contract["updateNotes"] = update_notes
 
         song_id = contract.get("id")
-        if not isinstance(song_id, int):
-            raise ValueError(f"Contract missing valid integer 'id': {song_id!r}")
+        if type(song_id) is not int or "status" not in contract:
+            raise ValueError("Editable contract must contain an integer id and entry status")
+        if expected_contract is not None:
+            current = await self.get_song_for_edit(song_id)
+            if current != expected_contract:
+                raise SongChanged(f"Song {song_id} changed after preview; review it again")
 
         # The repo's TS client posts FormData with a single field named 'contract'
         # whose value is the JSON-stringified contract. httpx's `files=` argument
@@ -80,12 +89,11 @@ class TouhouDBWriter:
         # avoids it being interpreted as a file upload.
         files = {"contract": (None, json.dumps(contract))}
         try:
-            response = await self._session.http.post(
+            response = await self._session.request(
+                "POST",
                 f"/songs/{song_id}",
                 files=files,
-                headers=self._session.auth_headers(),
             )
-            response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             logger.error(
                 "submit_song_edit failed for song %d: HTTP %d %s",
@@ -110,33 +118,56 @@ class TouhouDBWriter:
         pv_type: str,
         update_notes: str,
     ) -> int:
-        """Append a YouTube PV to a song and submit the edit as a Draft.
+        """Append a YouTube PV and publish the edit, keeping the entry status.
 
         Raises ``PVAlreadyPresent`` if the freshly fetched contract already
         contains a YouTube PV — caller decides whether to log or skip.
         """
         contract = await self.get_song_for_edit(song_id)
-        existing = _existing_youtube_pv_ids(contract)
-        if existing:
-            raise PVAlreadyPresent(song_id, existing)
+        updated = build_youtube_pv_edit(
+            contract,
+            video_id=video_id,
+            video_url=video_url,
+            channel_name=channel_name,
+            video_title=video_title,
+            video_length_seconds=video_length_seconds,
+            pv_type=pv_type,
+        )
+        return await self.submit_song_edit(updated, update_notes=update_notes)
 
-        new_pv: dict[str, Any] = {
-            "service": _PV_SERVICE_YOUTUBE,
-            "pvType": pv_type,
-            "pvId": video_id,
-            "url": video_url,
-            "name": video_title or "",
-            "author": channel_name or "",
-            "length": video_length_seconds or 0,
-            "disabled": False,
-            "thumbUrl": "",
-        }
-        pvs = contract.get("pvs")
-        if not isinstance(pvs, list):
-            pvs = []
-        contract["pvs"] = [*pvs, new_pv]
 
-        return await self.submit_song_edit(contract, update_notes=update_notes)
+def build_youtube_pv_edit(
+    contract: dict[str, Any],
+    *,
+    video_id: str,
+    video_url: str,
+    channel_name: str | None,
+    video_title: str | None,
+    video_length_seconds: int | None,
+    pv_type: str,
+) -> dict[str, Any]:
+    """Build a reviewable edit without changing the supplied contract."""
+    if pv_type not in {"Original", "Reprint"}:
+        raise ValueError(f"Invalid PV type: {pv_type!r}")
+    existing = _existing_youtube_pv_ids(contract)
+    if existing:
+        raise PVAlreadyPresent(contract["id"], existing)
+
+    new_pv: dict[str, Any] = {
+        "service": _PV_SERVICE_YOUTUBE,
+        "pvType": pv_type,
+        "pvId": video_id,
+        "url": video_url,
+        "name": video_title or "",
+        "author": channel_name or "",
+        "length": video_length_seconds or 0,
+        "disabled": False,
+        "thumbUrl": "",
+    }
+    pvs = contract.get("pvs")
+    if not isinstance(pvs, list) or "status" not in contract:
+        raise ValueError("Editable contract must contain pvs and status")
+    return {**contract, "pvs": [*pvs, new_pv]}
 
 
 def _existing_youtube_pv_ids(contract: dict[str, Any]) -> list[str]:

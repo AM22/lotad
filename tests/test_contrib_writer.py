@@ -8,8 +8,13 @@ import httpx
 import pytest
 import respx
 
-from lotad.contrib.touhoudb_session import TouhouDBSession
-from lotad.contrib.touhoudb_writer import PVAlreadyPresent, TouhouDBWriter
+from lotad.contrib.touhoudb_session import AuthenticationError, TouhouDBSession
+from lotad.contrib.touhoudb_writer import (
+    PVAlreadyPresent,
+    SongChanged,
+    TouhouDBWriter,
+    build_youtube_pv_edit,
+)
 
 BASE = "https://touhoudb.test/api"
 
@@ -22,11 +27,12 @@ def _session() -> TouhouDBSession:
     )
 
 
-def _empty_contract(song_id: int) -> dict:
+def _empty_contract(song_id: int) -> dict[str, object]:
     """Minimal contract shape — only the fields we touch."""
     return {
         "id": song_id,
         "name": "Test Song",
+        "status": "Approved",
         "pvs": [],
         "artists": [],
     }
@@ -44,17 +50,13 @@ async def test_get_song_for_edit_returns_raw_dict():
 
 
 @respx.mock
-async def test_add_youtube_pv_appends_pv_and_submits_as_draft():
+async def test_add_youtube_pv_preserves_status_and_other_fields():
     respx.get(f"{BASE}/songs/42/for-edit").mock(
         return_value=httpx.Response(200, json=_empty_contract(42))
-    )
-    respx.get(f"{BASE}/antiforgery/token").mock(
-        return_value=httpx.Response(204, headers={"set-cookie": "XSRF-TOKEN=tok-1; Path=/"})
     )
     edit_route = respx.post(f"{BASE}/songs/42").mock(return_value=httpx.Response(200, text="42"))
 
     async with _session() as s:
-        await s.fetch_antiforgery_token()
         result = await TouhouDBWriter(s).add_youtube_pv(
             song_id=42,
             video_id="abcdefghijk",
@@ -70,7 +72,7 @@ async def test_add_youtube_pv_appends_pv_and_submits_as_draft():
 
     # Inspect what was actually posted.
     request = edit_route.calls.last.request
-    assert request.headers["requestverificationtoken"] == "tok-1"
+    assert request.headers["origin"] == "https://touhoudb.test"
     assert request.headers["content-type"].startswith("multipart/form-data")
 
     # Pull the 'contract' field out of the multipart body.
@@ -82,7 +84,9 @@ async def test_add_youtube_pv_appends_pv_and_submits_as_draft():
     json_end = body.rindex("\r\n--")
     contract = json.loads(body[json_start:json_end])
 
-    assert contract["status"] == "Draft"
+    assert contract["status"] == "Approved"
+    assert contract["artists"] == []
+    assert contract["name"] == "Test Song"
     assert contract["updateNotes"] == "Added via LOTAD test"
     assert len(contract["pvs"]) == 1
     pv = contract["pvs"][0]
@@ -105,7 +109,6 @@ async def test_add_youtube_pv_raises_when_already_present():
     edit_route = respx.post(f"{BASE}/songs/42")
 
     async with _session() as s:
-        # No antiforgery fetch needed — we should never get to the POST.
         with pytest.raises(PVAlreadyPresent) as exc_info:
             await TouhouDBWriter(s).add_youtube_pv(
                 song_id=42,
@@ -129,13 +132,9 @@ async def test_add_youtube_pv_ignores_non_youtube_pvs_when_checking():
     contract = _empty_contract(42)
     contract["pvs"] = [{"service": "NicoNicoDouga", "pvId": "sm12345", "pvType": "Original"}]
     respx.get(f"{BASE}/songs/42/for-edit").mock(return_value=httpx.Response(200, json=contract))
-    respx.get(f"{BASE}/antiforgery/token").mock(
-        return_value=httpx.Response(204, headers={"set-cookie": "XSRF-TOKEN=tok; Path=/"})
-    )
     respx.post(f"{BASE}/songs/42").mock(return_value=httpx.Response(200, text="42"))
 
     async with _session() as s:
-        await s.fetch_antiforgery_token()
         result = await TouhouDBWriter(s).add_youtube_pv(
             song_id=42,
             video_id="newvideo123",
@@ -151,15 +150,54 @@ async def test_add_youtube_pv_ignores_non_youtube_pvs_when_checking():
 
 @respx.mock
 async def test_submit_song_edit_propagates_http_error():
-    respx.get(f"{BASE}/antiforgery/token").mock(
-        return_value=httpx.Response(204, headers={"set-cookie": "XSRF-TOKEN=tok; Path=/"})
-    )
     respx.post(f"{BASE}/songs/42").mock(return_value=httpx.Response(403, text="forbidden"))
 
     async with _session() as s:
-        await s.fetch_antiforgery_token()
         with pytest.raises(httpx.HTTPStatusError):
             await TouhouDBWriter(s).submit_song_edit(
-                {"id": 42, "name": "t", "pvs": []},
+                {"id": 42, "name": "t", "pvs": [], "status": "Finished"},
                 update_notes="fails",
             )
+
+
+@respx.mock
+async def test_submit_song_edit_rejects_change_after_review():
+    contract = _empty_contract(42)
+    respx.get(f"{BASE}/songs/42/for-edit").mock(
+        return_value=httpx.Response(200, json={**contract, "name": "Changed by another editor"})
+    )
+    async with _session() as session:
+        with pytest.raises(SongChanged):
+            await TouhouDBWriter(session).submit_song_edit(
+                contract,
+                update_notes="Add PV",
+                expected_contract=contract,
+            )
+    assert all(call.request.method == "GET" for call in respx.calls)
+
+
+def test_build_youtube_pv_edit_changes_only_pvs_and_keeps_input():
+    contract = {**_empty_contract(42), "futureField": {"preserve": [1, 2]}}
+    updated = build_youtube_pv_edit(
+        contract,
+        video_id="abcdefghijk",
+        video_url="https://youtu.be/abcdefghijk",
+        channel_name="Uploader",
+        video_title="Video",
+        video_length_seconds=123,
+        pv_type="Reprint",
+    )
+    assert contract["pvs"] == []
+    assert {key: value for key, value in updated.items() if key != "pvs"} == {
+        key: value for key, value in contract.items() if key != "pvs"
+    }
+
+
+@respx.mock
+async def test_writer_reports_login_redirect_as_expired_session():
+    respx.get(f"{BASE}/songs/42/for-edit").mock(
+        return_value=httpx.Response(302, headers={"location": "/User/Login?ReturnUrl=x"})
+    )
+    async with _session() as session:
+        with pytest.raises(AuthenticationError):
+            await TouhouDBWriter(session).get_song_for_edit(42)
