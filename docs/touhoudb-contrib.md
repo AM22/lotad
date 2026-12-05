@@ -52,3 +52,29 @@ stay unchanged, and confirm a second attempt detects the existing PV.
 The CLI re-fetches the editable contract after confirmation and refuses a stale
 preview. The service does not provide an atomic compare-and-swap here; another
 editor can still change a song between that final read and the POST.
+
+## CLI workflow
+
+```sh
+uv run lotad contrib login
+uv run lotad contrib status
+uv run lotad contrib add-videos --limit 5
+uv run lotad contrib add-videos --apply --limit 1
+```
+
+Login/status need only the TouhouDB settings. Candidate discovery also needs the
+normal LOTAD catalog configuration. Preview is the default; `--dry-run` is an
+explicit alias. Both modes fetch each candidate's current editable contract;
+only apply loads and verifies the saved session. Existing YouTube PVs are skipped.
+
+`--apply` shows the song, video, uploader, retained entry status, and edit note.
+It prompts for PV type and then for confirmation of that individual live edit.
+The default PV type is Reprint; choose Original only after verifying that the
+uploader is the artist. Display-name similarity alone is not evidence of that.
+There is no automatic or bulk confirmation option.
+
+Candidate selection uses the newest available active individual upload, with
+stable ordering when timestamps tie. Failures return exit code 1. Expired
+sessions, rate limits, and network failures stop the batch and report how many
+candidates were unattempted. Writes are never automatically retried: a timeout
+can occur after an edit was accepted, so inspect the entry before retrying.
