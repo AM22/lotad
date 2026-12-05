@@ -81,4 +81,4 @@ def get_settings() -> Settings:
 @lru_cache(maxsize=1)
 def get_touhoudb_settings() -> TouhouDBSettings:
     """Load authentication settings without requiring a catalog or other API keys."""
-    return TouhouDBSettings()
+    return TouhouDBSettings()  # type: ignore[call-arg]
