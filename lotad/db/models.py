@@ -513,6 +513,9 @@ song_artists = sa.Table(
     sa.Column("song_id", sa.Integer, sa.ForeignKey("songs.id"), nullable=False),
     sa.Column("artist_id", sa.Integer, sa.ForeignKey("artists.id"), nullable=False),
     sa.Column("role", song_role_enum, nullable=False),
+    # Local/manual credits survive replacement of upstream artist metadata.
+    sa.Column("is_manual", sa.Boolean, nullable=False, server_default=sa.false()),
+    sa.Column("provenance", sa.JSON, nullable=True),
     sa.PrimaryKeyConstraint("song_id", "artist_id", "role"),
 )
 

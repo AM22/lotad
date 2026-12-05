@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 import click
+from rich.markup import escape
 from rich.panel import Panel
 
 from lotad.cli.tasks._group import tasks
@@ -84,6 +85,16 @@ def tasks_show(task_id: int) -> None:
         _render_deduplicate_songs_section(lines, data)
     elif tt == TaskType.DROPPED_VIDEO:
         _render_dropped_video_section(lines, data)
+    elif tt == TaskType.MISSING_LYRICIST:
+        lines.append(
+            "[bold underline]Lyricist suggestions from stored descriptions[/bold underline]"
+        )
+        for candidate in data.get("lyricist_candidates", []):
+            lines.append(escape(f"  {candidate['name']} — {candidate['match_status']}"))
+            lines.append(escape(f"    {candidate['source_line']}"))
+            lines.append(escape(f"    https://www.youtube.com/watch?v={candidate['video_id']}"))
+        if not data.get("lyricist_candidates"):
+            lines.append("  No saved suggestions. Run tasks recover-lyricists to preview recovery.")
     elif tt == TaskType.FILL_MISSING_INFO:
         _render_fill_missing_info_section(lines, data)
     else:

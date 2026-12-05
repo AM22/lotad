@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy import Connection
 
 from lotad.db.models import TaskType, original_songs, song_originals, songs
+from lotad.ingestion.lyricist_recovery import recover_lyricist
 from lotad.ingestion.mappers import (
     link_album_tracks,
     link_song_originals,
@@ -91,6 +92,14 @@ async def apply_touhoudb_detail(
     _reconcile_originals(song_id, original_ids, conn, create_task=create_task)
 
     if create_task is not None:
+        recover_lyricist(
+            conn,
+            song_id,
+            incoming_video_id=integrity_yt_video_id,
+            incoming_description=integrity_item.description if integrity_item else None,
+            is_composite=is_composite,
+            create_task=create_task,
+        )
         _run_integrity_checks(
             detail,
             song_id,
@@ -185,14 +194,3 @@ def _run_integrity_checks(
             related_song_id=song_id,
             related_video_id=yt_video_id,
         )
-
-    if detail.has_lyrics:
-        has_lyricist = any("Lyricist" in c.role_list for c in detail.artists)
-        if not has_lyricist:
-            create_task(
-                TaskType.MISSING_LYRICIST,
-                f"Song {song_id} has lyrics but no lyricist credited",
-                {"song_id": song_id},
-                conn,
-                related_song_id=song_id,
-            )

@@ -456,6 +456,11 @@ class IngestPipeline:
                     "title": item.title,
                     "channel_id": item.channel_id or None,
                     "channel_name": item.channel_name or None,
+                    "description": (
+                        (item.description or None)
+                        if item.is_available
+                        else youtube_videos.c.description
+                    ),
                     "duration_seconds": item.duration_seconds,
                     "is_available": item.is_available,
                     "updated_at": sa.func.now(),
