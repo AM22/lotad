@@ -16,6 +16,9 @@ Inspected on 2026-12-05:
 - An unauthenticated `GET /api/users/current` returns a redirect to
   `/User/Login?ReturnUrl=...`. The session recognizes that redirect without
   following it or trying to parse the login page as JSON.
+- `GET /api/songs/{id}/for-edit` is publicly readable. Its live contract includes
+  `id`, `status`, `pvs`, names, artists, and other editable fields. Preview can
+  use this endpoint without authentication; publishing still requires login.
 - `/api/antiforgery/token` redirects to an error page with HTTP 404. It is not
   part of the deployed client's login flow.
 - [Upstream login](https://github.com/VocaDB/vocadb/blob/e618dbf47373e0a4491160e0b66b849dd0973f27/VocaDbWeb/Controllers/Api/UserApiController.cs#L1164)
@@ -61,8 +64,8 @@ uv run lotad contrib add-videos --apply --limit 1
 
 Login/status need only the TouhouDB settings. Candidate discovery also needs the
 normal LOTAD catalog configuration. Preview is the default; `--dry-run` is an
-explicit alias. Both preview and apply check the saved session and fetch each
-candidate's current editable contract. Existing YouTube PVs are skipped.
+explicit alias. Both modes fetch each candidate's current editable contract;
+only apply loads and verifies the saved session. Existing YouTube PVs are skipped.
 
 `--apply` shows the song, video, uploader, retained entry status, and edit note.
 It prompts for PV type and then for confirmation of that individual live edit.

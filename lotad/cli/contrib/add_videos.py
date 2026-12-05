@@ -47,7 +47,7 @@ _UPDATE_NOTES = "Added YouTube PV from LOTAD after manual review."
 def add_videos_cmd(limit: int | None, dry_run: bool, apply_edits: bool) -> None:
     """Preview PV additions against TouhouDB; --apply enables individual confirmation.
 
-    Requires a saved login. Published changes are immediately visible on TouhouDB.
+    Publishing requires a saved login and is immediately visible on TouhouDB.
     Each song's existing entry status is preserved.
     """
     if dry_run and apply_edits:
@@ -76,11 +76,12 @@ async def _run_add_videos(*, limit: int | None, apply_edits: bool) -> None:
     attempted = 0
 
     async with TouhouDBSession.from_settings(settings) as session:
-        try:
-            session.load(Path(settings.touhoudb_session_path))
-            await session.verify()
-        except (SessionNotLoaded, AuthenticationError, httpx.HTTPError) as exc:
-            raise click.ClickException(str(exc)) from None
+        if apply_edits:
+            try:
+                session.load(Path(settings.touhoudb_session_path))
+                await session.verify()
+            except (SessionNotLoaded, AuthenticationError, httpx.HTTPError) as exc:
+                raise click.ClickException(str(exc)) from None
         writer = TouhouDBWriter(session)
         for index, candidate in enumerate(candidates, start=1):
             attempted = index

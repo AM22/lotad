@@ -90,6 +90,7 @@ def test_preview_checks_live_contract_without_post(cli_setup, args):
     assert result.exit_code == 0, result.output
     assert "previewed=3 submitted=0" in result.output
     assert all(call.request.method == "GET" for call in cli_setup.calls)
+    assert all(call.request.url.path != "/api/users/current" for call in cli_setup.calls)
 
 
 def test_apply_requires_confirmation_and_preserves_entry(cli_setup):
