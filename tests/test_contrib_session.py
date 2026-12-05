@@ -9,6 +9,7 @@ import httpx
 import pytest
 import respx
 
+from lotad.config import TouhouDBSettings
 from lotad.contrib.touhoudb_session import AuthenticationError, SessionNotLoaded, TouhouDBSession
 
 BASE = "https://touhoudb.test/api"
@@ -112,3 +113,10 @@ async def test_load_rejects_invalid_session(tmp_path, contents):
 def test_load_missing_file_raises(tmp_path):
     with pytest.raises(SessionNotLoaded):
         _session().load(tmp_path / "missing.json")
+
+
+def test_authentication_settings_do_not_require_unrelated_credentials(tmp_path, monkeypatch):
+    for name in ("DATABASE_URL", "ANTHROPIC_API_KEY", "YOUTUBE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    settings = TouhouDBSettings(_env_file=tmp_path / "missing.env")
+    assert settings.touhoudb_base_url == "https://touhoudb.com/api"
