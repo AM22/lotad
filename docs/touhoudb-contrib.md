@@ -16,6 +16,9 @@ Inspected on 2026-12-05:
 - An unauthenticated `GET /api/users/current` returns a redirect to
   `/User/Login?ReturnUrl=...`. The session recognizes that redirect without
   following it or trying to parse the login page as JSON.
+- `GET /api/songs/{id}/for-edit` is publicly readable. Its live contract includes
+  `id`, `status`, `pvs`, names, artists, and other editable fields. Preview can
+  use this endpoint without authentication; publishing still requires login.
 - `/api/antiforgery/token` redirects to an error page with HTTP 404. It is not
   part of the deployed client's login flow.
 - [Upstream login](https://github.com/VocaDB/vocadb/blob/e618dbf47373e0a4491160e0b66b849dd0973f27/VocaDbWeb/Controllers/Api/UserApiController.cs#L1164)
