@@ -1,0 +1,899 @@
+{
+  "started_at": "2026-12-27T00:24:51.495130+00:00",
+  "requests": {
+    "34aa1ff704b9a18e9bd8": {
+      "url": "https://touhoudb.com/api/songs/byPv?pvService=Youtube&pvId=PWpbuU9f908&fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:52.408822+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 193087,
+          "name": "COMPLETE DARKNESS",
+          "names": [
+            "COMPLETE DARKNESS"
+          ],
+          "type": "Arrangement",
+          "length": 267,
+          "originalVersionId": 251,
+          "artists": [
+            {
+              "id": 20146,
+              "name": "Maswaki",
+              "roles": "Default",
+              "aliases": ""
+            },
+            {
+              "id": 2729,
+              "name": "baba",
+              "roles": "Default",
+              "aliases": "baba seimaijo"
+            }
+          ],
+          "albums": [
+            {
+              "id": 32243,
+              "name": "東方Multicoloured Night -Archive-"
+            }
+          ],
+          "pvs": [
+            {
+              "service": "Youtube",
+              "id": "PWpbuU9f908",
+              "type": "Original"
+            },
+            {
+              "service": "LocalFile",
+              "id": "Maswaki789-S193087-tmpwfcpzl.mp3",
+              "type": "Original"
+            },
+            {
+              "service": "Bandcamp",
+              "id": "2228477398",
+              "type": "Original"
+            }
+          ],
+          "tracks": []
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "0977c511bf0b1af24cc5": {
+      "url": "https://touhoudb.com/api/songs/byPv?pvService=Youtube&pvId=nIGxXV-TQRE&fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:52.410268+00:00",
+      "status": 200,
+      "items": [],
+      "total_count": null,
+      "truncated": false
+    },
+    "7593e34ed84c80b4ca30": {
+      "url": "https://touhoudb.com/api/songs/byPv?pvService=Youtube&pvId=_XCoqOByYcA&fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:52.481079+00:00",
+      "status": 200,
+      "items": [],
+      "total_count": null,
+      "truncated": false
+    },
+    "2a1cb942189a981aa7a8": {
+      "url": "https://touhoudb.com/api/songs/102222?fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:52.679565+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 102222,
+          "name": "Complete Darkness",
+          "names": [
+            "Complete Darkness"
+          ],
+          "type": "Arrangement",
+          "length": 264,
+          "originalVersionId": 251,
+          "artists": [
+            {
+              "id": 1172,
+              "name": "権太夫",
+              "roles": "Default",
+              "aliases": "Gondayuu, 外柿権太夫, Sotokaki Gondayuu, Gondayu"
+            }
+          ],
+          "albums": [
+            {
+              "id": 15336,
+              "name": "オーケストラ封魔録"
+            }
+          ],
+          "pvs": [],
+          "tracks": []
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "f483b7ef9600393ff020": {
+      "url": "https://touhoudb.com/api/songs/46292?fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:52.696143+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 46292,
+          "name": "厄神様のカップルダンス",
+          "names": [
+            "厄神様のカップルダンス",
+            "Yakujin-sama no Couple Dance"
+          ],
+          "type": "Arrangement",
+          "length": 134,
+          "originalVersionId": 577,
+          "artists": [
+            {
+              "id": 412,
+              "name": "まさみティー",
+              "roles": "Default",
+              "aliases": "MasamiT, Masami Tadokoro, 田所 壮海"
+            }
+          ],
+          "albums": [
+            {
+              "id": 5657,
+              "name": "鋭鋒乃風標"
+            }
+          ],
+          "pvs": [
+            {
+              "service": "Youtube",
+              "id": "QgFjmEzM77M",
+              "type": "Reprint"
+            },
+            {
+              "service": "Youtube",
+              "id": "1OsNv1PSQgA",
+              "type": "Other"
+            }
+          ],
+          "tracks": []
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "40fea385f8c444fb8231": {
+      "url": "https://touhoudb.com/api/albums/26119?fields=Artists%2CNames%2CTracks",
+      "checked_at": "2026-12-27T00:24:52.884037+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 26119,
+          "name": "東方白雪録",
+          "names": [
+            "東方白雪録"
+          ],
+          "type": "Fanmade",
+          "length": null,
+          "originalVersionId": null,
+          "artists": [
+            {
+              "id": 18452,
+              "name": "しらゆき音楽工房",
+              "roles": "Default",
+              "aliases": "Shirayuki Ongaku Koubou, Shirayuki Music Factory, しらゆき創作工房"
+            },
+            {
+              "id": 270,
+              "name": "博麗　霊夢",
+              "roles": "Default",
+              "aliases": "Reimu Hakurei, 博丽灵梦, 博麗　靈夢"
+            },
+            {
+              "id": 24943,
+              "name": "稲本海",
+              "roles": "Arranger, Illustrator",
+              "aliases": "Kai Inamoto"
+            }
+          ],
+          "albums": [],
+          "pvs": [],
+          "tracks": [
+            {
+              "number": 1,
+              "disc": 1,
+              "id": 158759,
+              "name": "西洋葡萄収穫祭",
+              "length": 0
+            },
+            {
+              "number": 2,
+              "disc": 1,
+              "id": 158772,
+              "name": "夜道を往く",
+              "length": 0
+            },
+            {
+              "number": 3,
+              "disc": 1,
+              "id": 158911,
+              "name": "おさんぽ恋娘",
+              "length": 138
+            },
+            {
+              "number": 4,
+              "disc": 1,
+              "id": 158779,
+              "name": "湖上の月光",
+              "length": 161
+            },
+            {
+              "number": 5,
+              "disc": 1,
+              "id": 158777,
+              "name": "縁側にて",
+              "length": 148
+            },
+            {
+              "number": 6,
+              "disc": 1,
+              "id": 158903,
+              "name": "霧雨魔法店へようこそ",
+              "length": 95
+            },
+            {
+              "number": 7,
+              "disc": 1,
+              "id": 158907,
+              "name": "夕暮れの世界",
+              "length": 0
+            },
+            {
+              "number": 8,
+              "disc": 1,
+              "id": 158910,
+              "name": "急行マヨヒガ1号",
+              "length": 208
+            },
+            {
+              "number": 9,
+              "disc": 1,
+              "id": 158769,
+              "name": "人形遣いの休日",
+              "length": 157
+            }
+          ]
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "9d18c5f4adb01faa5fe7": {
+      "url": "https://touhoudb.com/api/songs/577?fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:52.901323+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 577,
+          "name": "運命のダークサイド",
+          "names": [
+            "運命のダークサイド",
+            "Dark Side of Fate",
+            "Unmei no Dark Side",
+            "命运的阴暗面"
+          ],
+          "type": "Original",
+          "length": 104,
+          "originalVersionId": null,
+          "artists": [
+            {
+              "id": 1,
+              "name": "ZUN",
+              "roles": "Default",
+              "aliases": "太田 順也, Jun'ya Ōta"
+            },
+            {
+              "id": 318,
+              "name": "鍵山　雛",
+              "roles": "Default",
+              "aliases": "Hina Kagiyama, 键山雏"
+            }
+          ],
+          "albums": [
+            {
+              "id": 40,
+              "name": "東方風神録　～ Mountain of Faith"
+            },
+            {
+              "id": 20780,
+              "name": "東方風神録　～ Mountain of Faith 体験版"
+            }
+          ],
+          "pvs": [
+            {
+              "service": "Youtube",
+              "id": "s-1IQD4lA0g",
+              "type": "Other"
+            },
+            {
+              "service": "Youtube",
+              "id": "KA8_NIJ8_NQ",
+              "type": "Original"
+            }
+          ],
+          "tracks": []
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "0a64585a6afffa17cef9": {
+      "url": "https://touhoudb.com/api/songs/102582?fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:52.903383+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 102582,
+          "name": "Complete Darkness",
+          "names": [
+            "Complete Darkness"
+          ],
+          "type": "Arrangement",
+          "length": 277,
+          "originalVersionId": 251,
+          "artists": [
+            {
+              "id": 1172,
+              "name": "権太夫",
+              "roles": "Default",
+              "aliases": "Gondayuu, 外柿権太夫, Sotokaki Gondayuu, Gondayu"
+            },
+            {
+              "id": 2681,
+              "name": "カタケイ",
+              "roles": "Default",
+              "aliases": "Katakei"
+            }
+          ],
+          "albums": [
+            {
+              "id": 15395,
+              "name": "オーケストラ古匿集 vol. 1"
+            }
+          ],
+          "pvs": [
+            {
+              "service": "NicoNicoDouga",
+              "id": "sm37478314",
+              "type": "Original"
+            }
+          ],
+          "tracks": []
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "74c842f504717985b025": {
+      "url": "https://touhoudb.com/api/albums/28673?fields=Artists%2CNames%2CTracks",
+      "checked_at": "2026-12-27T00:24:53.101966+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 28673,
+          "name": "東方白雪",
+          "names": [
+            "東方白雪"
+          ],
+          "type": "Fanmade",
+          "length": null,
+          "originalVersionId": null,
+          "artists": [
+            {
+              "id": 284,
+              "name": "十六夜　咲夜",
+              "roles": "Default",
+              "aliases": "Sakuya Izayoi, パッド長, PAD長"
+            },
+            {
+              "id": 10618,
+              "name": "Blanche Neige Link",
+              "roles": "Default",
+              "aliases": ""
+            },
+            {
+              "id": 10614,
+              "name": "Azulia Xectyer",
+              "roles": "Arranger, Composer, Mastering, Vocalist",
+              "aliases": ""
+            },
+            {
+              "id": 1026,
+              "name": "A.Dokuga",
+              "roles": "Vocalist",
+              "aliases": ""
+            },
+            {
+              "id": 7021,
+              "name": "AngellSayo",
+              "roles": "Vocalist",
+              "aliases": "茶乃, Cyano, Sayoko"
+            },
+            {
+              "id": 478,
+              "name": "犬塚いちご",
+              "roles": "Default",
+              "aliases": "Inuzuka Ichigo, 木下いちご, Kinoshita Ichigo"
+            },
+            {
+              "id": null,
+              "name": "Myita",
+              "roles": "Vocalist",
+              "aliases": null
+            },
+            {
+              "id": null,
+              "name": "和葉",
+              "roles": "Vocalist",
+              "aliases": null
+            },
+            {
+              "id": null,
+              "name": "夜佳るこ",
+              "roles": "Vocalist",
+              "aliases": null
+            },
+            {
+              "id": 5654,
+              "name": "愛夢",
+              "roles": "Vocalist",
+              "aliases": "Aimu"
+            },
+            {
+              "id": 10622,
+              "name": "そーき",
+              "roles": "Vocalist",
+              "aliases": "Souki"
+            },
+            {
+              "id": null,
+              "name": "8bit",
+              "roles": "Other",
+              "aliases": null
+            },
+            {
+              "id": 14171,
+              "name": "unknown illustrator(s)",
+              "roles": "Default",
+              "aliases": "uncredited illustrator(s)"
+            },
+            {
+              "id": 26391,
+              "name": "天音弥代",
+              "roles": "Default",
+              "aliases": "Amane Yashiro"
+            },
+            {
+              "id": 28867,
+              "name": "NoeL",
+              "roles": "Default",
+              "aliases": ""
+            }
+          ],
+          "albums": [],
+          "pvs": [],
+          "tracks": [
+            {
+              "number": 1,
+              "disc": 1,
+              "id": 175837,
+              "name": "乱れ桜",
+              "length": 352
+            },
+            {
+              "number": 2,
+              "disc": 1,
+              "id": 175838,
+              "name": "君が奏でる幻想曲",
+              "length": 318
+            },
+            {
+              "number": 3,
+              "disc": 1,
+              "id": 175839,
+              "name": "Necromancer",
+              "length": 324
+            },
+            {
+              "number": 4,
+              "disc": 1,
+              "id": 175840,
+              "name": "ヴアル",
+              "length": 310
+            },
+            {
+              "number": 5,
+              "disc": 1,
+              "id": 175841,
+              "name": "春の残雪",
+              "length": 308
+            },
+            {
+              "number": 6,
+              "disc": 1,
+              "id": 175842,
+              "name": "汚れ無き聖戦",
+              "length": 320
+            },
+            {
+              "number": 7,
+              "disc": 1,
+              "id": 175843,
+              "name": "幻想時計",
+              "length": 322
+            },
+            {
+              "number": 8,
+              "disc": 1,
+              "id": 175844,
+              "name": "Devil Wing",
+              "length": 359
+            },
+            {
+              "number": 9,
+              "disc": 1,
+              "id": 175845,
+              "name": "Laneige Blanche",
+              "length": 296
+            },
+            {
+              "number": 10,
+              "disc": 1,
+              "id": 175846,
+              "name": "Neige Poudreuse",
+              "length": 319
+            },
+            {
+              "number": 11,
+              "disc": 1,
+              "id": 175847,
+              "name": "Alice Blanche",
+              "length": 361
+            },
+            {
+              "number": 12,
+              "disc": 1,
+              "id": 175848,
+              "name": "Aliadust",
+              "length": 315
+            },
+            {
+              "number": 13,
+              "disc": 1,
+              "id": 175849,
+              "name": "Nostalgia",
+              "length": 329
+            }
+          ]
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "44e1e077d2d4fa276e87": {
+      "url": "https://touhoudb.com/api/songs/78108?fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:53.108078+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 78108,
+          "name": "Complete Darkness",
+          "names": [
+            "Complete Darkness"
+          ],
+          "type": "Arrangement",
+          "length": 227,
+          "originalVersionId": 251,
+          "artists": [
+            {
+              "id": 8916,
+              "name": "Shade",
+              "roles": "Default",
+              "aliases": ""
+            },
+            {
+              "id": null,
+              "name": "大和",
+              "roles": "Instrumentalist",
+              "aliases": null
+            }
+          ],
+          "albums": [
+            {
+              "id": 11353,
+              "name": "Cradle Re:BOOT -東方幻樂祀典-"
+            }
+          ],
+          "pvs": [],
+          "tracks": []
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "8ec8d23d0c3da5cc4d5f": {
+      "url": "https://touhoudb.com/api/songs/175843?fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:53.330760+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 175843,
+          "name": "幻想時計",
+          "names": [
+            "幻想時計",
+            "Gensoudokei"
+          ],
+          "type": "Arrangement",
+          "length": 322,
+          "originalVersionId": 4780,
+          "artists": [
+            {
+              "id": 10614,
+              "name": "Azulia Xectyer",
+              "roles": "Default",
+              "aliases": ""
+            },
+            {
+              "id": null,
+              "name": "夜佳るこ",
+              "roles": "Vocalist",
+              "aliases": null
+            }
+          ],
+          "albums": [
+            {
+              "id": 28673,
+              "name": "東方白雪"
+            }
+          ],
+          "pvs": [],
+          "tracks": []
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "e0f75efd73e56f7888ca": {
+      "url": "https://touhoudb.com/api/songs/90423?fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:53.337035+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 90423,
+          "name": "3rd Eye Maiden - Complete Darkness",
+          "names": [
+            "3rd Eye Maiden - Complete Darkness"
+          ],
+          "type": "Arrangement",
+          "length": 0,
+          "originalVersionId": 251,
+          "artists": [
+            {
+              "id": 15591,
+              "name": "Spider-Man",
+              "roles": "Default",
+              "aliases": "Spidey"
+            },
+            {
+              "id": 361,
+              "name": "古明地　さとり",
+              "roles": "Default",
+              "aliases": "Satori Komeiji, 古明地悟, 古明地觉"
+            },
+            {
+              "id": 501,
+              "name": "魅魔",
+              "roles": "Default",
+              "aliases": "Mima"
+            }
+          ],
+          "albums": [
+            {
+              "id": 13011,
+              "name": "Hematoma Ocean"
+            }
+          ],
+          "pvs": [],
+          "tracks": []
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "792e7c7fa03675317f30": {
+      "url": "https://touhoudb.com/api/songs/90741?fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:53.541313+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 90741,
+          "name": "Complete Darkness",
+          "names": [
+            "Complete Darkness"
+          ],
+          "type": "Arrangement",
+          "length": 206,
+          "originalVersionId": 251,
+          "artists": [
+            {
+              "id": 15536,
+              "name": "TLPenguin",
+              "roles": "Default",
+              "aliases": "thelastpenguin"
+            },
+            {
+              "id": 501,
+              "name": "魅魔",
+              "roles": "Default",
+              "aliases": "Mima"
+            }
+          ],
+          "albums": [],
+          "pvs": [
+            {
+              "service": "SoundCloud",
+              "id": "1315356187 thelastpenguin/complete-darkness-remix",
+              "type": "Original"
+            }
+          ],
+          "tracks": []
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "5101aed5c59b177d9cd6": {
+      "url": "https://touhoudb.com/api/songs/90911?fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:53.769035+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 90911,
+          "name": "Complete Darkness",
+          "names": [
+            "Complete Darkness",
+            "Complete Darkness (廿秒 Arrangement)"
+          ],
+          "type": "Arrangement",
+          "length": 0,
+          "originalVersionId": 251,
+          "artists": [
+            {
+              "id": 13605,
+              "name": "廿秒",
+              "roles": "Default",
+              "aliases": "Nijuubyou, 20sec"
+            }
+          ],
+          "albums": [],
+          "pvs": [],
+          "tracks": []
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "41c45b9acaf51f344461": {
+      "url": "https://touhoudb.com/api/songs/90912?fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:53.962948+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 90912,
+          "name": "Complete Darkness",
+          "names": [
+            "Complete Darkness"
+          ],
+          "type": "Arrangement",
+          "length": 120,
+          "originalVersionId": 90911,
+          "artists": [
+            {
+              "id": 13835,
+              "name": "Kijiriki",
+              "roles": "Default",
+              "aliases": ""
+            }
+          ],
+          "albums": [],
+          "pvs": [
+            {
+              "service": "Youtube",
+              "id": "YGkL0G1TPWY",
+              "type": "Original"
+            }
+          ],
+          "tracks": []
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    },
+    "815433756f42658449d5": {
+      "url": "https://touhoudb.com/api/songs/193087?fields=Artists%2CAlbums%2CNames%2CPVs",
+      "checked_at": "2026-12-27T00:24:54.181799+00:00",
+      "status": 200,
+      "items": [
+        {
+          "id": 193087,
+          "name": "COMPLETE DARKNESS",
+          "names": [
+            "COMPLETE DARKNESS"
+          ],
+          "type": "Arrangement",
+          "length": 267,
+          "originalVersionId": 251,
+          "artists": [
+            {
+              "id": 20146,
+              "name": "Maswaki",
+              "roles": "Default",
+              "aliases": ""
+            },
+            {
+              "id": 2729,
+              "name": "baba",
+              "roles": "Default",
+              "aliases": "baba seimaijo"
+            }
+          ],
+          "albums": [
+            {
+              "id": 32243,
+              "name": "東方Multicoloured Night -Archive-"
+            }
+          ],
+          "pvs": [
+            {
+              "service": "Youtube",
+              "id": "PWpbuU9f908",
+              "type": "Original"
+            },
+            {
+              "service": "LocalFile",
+              "id": "Maswaki789-S193087-tmpwfcpzl.mp3",
+              "type": "Original"
+            },
+            {
+              "service": "Bandcamp",
+              "id": "2228477398",
+              "type": "Original"
+            }
+          ],
+          "tracks": []
+        }
+      ],
+      "total_count": null,
+      "truncated": false
+    }
+  },
+  "cases": {
+    "task-3036": [
+      "0977c511bf0b1af24cc5",
+      "f483b7ef9600393ff020",
+      "9d18c5f4adb01faa5fe7"
+    ],
+    "task-2157": [
+      "7593e34ed84c80b4ca30",
+      "40fea385f8c444fb8231",
+      "74c842f504717985b025",
+      "8ec8d23d0c3da5cc4d5f"
+    ],
+    "task-9910": [
+      "34aa1ff704b9a18e9bd8",
+      "2a1cb942189a981aa7a8",
+      "0a64585a6afffa17cef9",
+      "44e1e077d2d4fa276e87",
+      "e0f75efd73e56f7888ca",
+      "792e7c7fa03675317f30",
+      "5101aed5c59b177d9cd6",
+      "41c45b9acaf51f344461",
+      "815433756f42658449d5"
+    ]
+  },
+  "completed_at": "2026-12-27T00:24:54.188796+00:00"
+}
