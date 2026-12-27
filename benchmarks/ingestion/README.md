@@ -1,0 +1,187 @@
+# Ingestion model benchmark
+
+A frozen experiment for extracting YouTube metadata and choosing whether to
+match a catalog recording, propose a stub, request review, or exclude content.
+It is independent of production ingestion: model runs cannot create songs,
+resolve tasks, or write to the database.
+
+## Components
+
+| Component | Responsibility |
+|---|---|
+| `models.py`, `matching.py` | Provider-independent contracts, fixed-pool rules, reviewed labels and deterministic grading |
+| `providers.py`, `prompting.py`, `prompts/` | Provider controls, structured output, caching, usage and source-only prompts |
+| `runner.py` | Shared extraction, budgets, immutable manifests and resumable request journals |
+| `capture.py`, `verification.py`, `context.py` | Read-only evidence capture, public catalog verification and separate comments conditions |
+| `report.py`, `diagnostics.py`, `templates/` | Offline regrading, paired comparisons, failure inspection and exportable charts |
+| `demo.py` | Explicitly synthetic, offline report preview |
+
+## Reviewed corpus
+
+`cases.json` contains 43 cases reviewed by the user, with 29 catalog-match
+outcomes, six stub proposals and eight review outcomes in the description-only
+condition. All originated as ingestion-failure tasks; 37 were open and six
+resolved when captured. Historical task status, predictions and resolved links
+are context rather than ground truth.
+
+The initial 40 cases came from the December 5, 2026 read-only snapshot; three
+additional cases cover clear catalog matches obscured by metadata differences.
+The final review is recorded in `review-notes.md`. It covers translated and
+numbered titles, artist-role confusion, covers, remasters, vocal/instrumental
+versions, original compositions, albums, EPs and medleys.
+
+The corpus includes 116 frozen candidates. Twenty-nine pools are nonempty and
+14 are empty; 11 correct catalog matches are absent from their pools. Three
+unavailable uploads use archived titles/descriptions. These inputs test
+extraction and fixed-pool matching, not complete production retrieval recall.
+No label, selection rationale, review note or historical prediction enters a
+model request.
+
+`catalog-evidence.json` preserves 262 public TouhouDB GET responses with dates,
+URLs, statuses, result counts, truncation and compact identification evidence.
+`verification-queries.json` records the corresponding searches. Further review
+checks are in `review-catalog-evidence.json`. Bounded not-found searches do not
+prove permanent catalog absence. Capture uses a PostgreSQL repeatable-read,
+read-only transaction and rolls back; catalog verification uses public GETs.
+
+There are currently no confirmed preview/XFD positives: human review identified
+#2157 as spoken promotion followed by one song, whose identity is not in the
+text. Exclusion recall needs a verified positive case before interpretation.
+
+## Experiment matrix
+
+| Model | Effort | Thinking | Variants |
+|---|---|---|---:|
+| Sonnet 4.6 baseline | high | disabled | 4 |
+| Sonnet 5.5 | low, medium | between_tools; no tools in either request | 8 |
+| Haiku 5.5 | low, medium | disabled | 8 |
+| GPT-6 Luna | none | disabled | 4 |
+
+Each setting crosses corrected-legacy/simplified prompts and rules/feedback
+matching. The 24 variants produce 1,032 case results, with at most 516 extraction
+and 516 feedback calls. Rules and feedback share each extraction result;
+feedback receives the same frozen pool and may reject the proposed identity.
+
+The legacy prompt derives from production at commit
+`da097391bdd3c86243f9eb54189fea401e4f4cab`, with corrections for source-theme versus
+recording boundaries, previews, originals and unsupported translations.
+The simplified prompt retains the same evidence hierarchy and schema. The
+baseline is a controlled rerun; archived predictions lack comparable model,
+usage and stop-reason metadata.
+
+`matrix.json` records model IDs, supported controls, rates and their verification
+date. Thinking-off for Luna requires effort `none`. Sonnet 5.5 uses
+`between_tools` instead of `disabled`; these requests have no tool loop.
+The rules comparator (`fixed-pool-v2`) uses title/circle/album/duration similarity,
+omits unknown dimensions, and requires score ≥ .8 and margin ≥ .08. It never
+proposes stubs, so its conservative stub recall is zero. It is an explicit
+comparison policy rather than a copy of production ingestion.
+
+## Ground truth and grading
+
+Each case's `labels` is its answer key. New cases start provisional; reviewed
+labels require a reviewer, evidence, an outcome and cleared review flags.
+A reviewed outcome can deliberately require manual review because evidence is
+insufficient. `reference_facts` preserves reviewer-known information unavailable
+in the input; `input_limits` explains what is ungraded or unknown. Neither is a
+model input or an extraction target.
+
+| Outcome | Requirement |
+|---|---|
+| `match` | Correct recording/version IDs, with composites in recording order |
+| `stub` | Identifiable single recording with correct title, creator and source/originality metadata |
+| `review` | Ambiguous or insufficient evidence, or an unavailable correct candidate |
+| `exclude` | Confirmed preview or explicitly excluded content |
+
+`acceptable_matches` records catalog truth independently of the pool. When no
+complete correct alternative is available, the experiment expects review and
+records a retrieval miss, excluding that case from available-candidate match
+recall. Non-match outcomes use `[[]]` with an explicit outcome.
+
+Each annotated extraction field has alternatives over complete expected values.
+Comparison normalizes Unicode, case and whitespace. Credits are unordered;
+recordings are ordered. Track targets grade only annotated properties, such as
+title and timestamp. The two confirmed composites have seven (#312) and 26
+(#998) recordings. #6328's 23 sections are not 23 recording targets; negative
+source checks reject transition labels promoted to additional original themes.
+
+`stub_fields` identifies required metadata for a correct usable stub proposal.
+An action alone is insufficient. This harness does not create stubs or test live
+LOTAD artist-ID linking. Album/component stub creation and post-match source
+chain enrichment are outside its current scope.
+
+Strict outcome accuracy and metadata accuracy remain separate. Severity assigns
+one penalty per reviewed case, without double-counting overlapping diagnostics:
+
+| Category | Default penalty |
+|---|---:|
+| Correct outcome | 0 |
+| Unnecessary review | 1 |
+| Failure without a usable decision | 1 |
+| Explicitly reviewed related-version mismatch | 2 |
+| False stub or incorrect required stub metadata | 5 |
+| Mistaken exclusion | 5 |
+| False match | 10 |
+
+`severity-weights.json` contains configurable positive, finite weights. For #5992,
+selecting the older song:159147 remains a strict false match but receives the
+related-version penalty. Other recordings and invalid/out-of-pool selections
+never inherit this allowance. Weights are relative costs, not measured cleanup
+times or probabilities. Reports retain weights, label hashes and grader version
+(`outcomes-v5`); the corpus is schema version 3.
+
+## Comments and evidence conditions
+
+The base inputs contain no comments. `comment-supplement.json` preserves the four
+comments supplied by the user for #3702 and #5051, with provenance and separate
+label targets. The supplement is bound to the base evidence hash and cannot
+silently modify its description or candidates.
+
+With comments, #5051 has enough source attribution for an arrangement stub using
+Legend of Kage. #3702 gains source-theme targets within one medley but still lacks
+reliable creator attribution and expects review. Approximate section timestamps
+are not exact recording-boundary targets.
+
+This is a curated information comparison, not a reproduction of production's
+adaptive comment requests, API relevance ordering, extra-call cost or latency.
+Those are distinct future experiments. Different evidence conditions cannot be
+silently pooled in a same-input comparison.
+
+## Execution and reporting guarantees
+
+The runner journals before sending, reserves conservative cost before each
+request and checks immutable source/candidate/prompt/config hashes. Uncertain
+billing retains its reservation and stops the run. Explicit retry is limited to
+saved rate-limit rejections; uncertain paid requests are not automatically sent
+again. Provider truncation is failure even when visible JSON happens to parse.
+
+The cap is 4,096 output tokens. Retained production history lacks raw responses,
+usage and stop reasons, so it does not establish whether the old 2,048-token cap
+caused truncation. Usage accounts separately for uncached input, cache reads,
+cache writes and billed output; reasoning is not charged twice. Caching is
+configured before trials but hits must be measured. Shared scenario costs are
+not additive physical experiment spend.
+
+The offline report includes rankings, cost/quality/severity charts, field-level
+scores, failure-pattern filters and a classification-confusion table. Paired
+comparisons show outcome improvements/regressions and metadata changes on
+shared graded cases. Different saved runs retain separate physical-call costs,
+even when request hashes match. Unequal coverage is explicitly identified.
+
+The explorer shows expected/observed fields, IDs, source inputs, frozen
+candidates, public output notes and exact saved request settings/usage/status.
+Provider thinking content and authorization headers are excluded. Error patterns
+are observable differences; the model's stated reason suggests a hypothesis
+rather than proving causality. Prompt revisions still need regression checks and
+fresh held-out cases before a production choice.
+
+Synthetic previews are clearly marked in HTML, JSON and charts and cannot be
+combined with real experiments. No live quality, cost or cache-hit result is
+claimed: earlier Claude smoke requests received HTTP 429, and Luna was not
+exercised. The difficult hand-selected sample does not estimate production error
+rates or establish significance for small score differences.
+
+Tests are grouped with the implementation boundaries in `tests/benchmark/`:
+contracts/scoring, execution/evidence, reviewed corpus, and reports/diagnostics.
+Provider requests in tests are mocked; fixture catalog IDs are checked against
+saved verification evidence.
