@@ -10,7 +10,8 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from lotad.benchmark.models import ModelSpec, Usage, digest, strict_schema
+from lotad.agents.metadata_api import build_openai_request
+from lotad.benchmark.models import ModelSpec, Usage, strict_schema
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 OPENAI_URL = "https://api.openai.com/v1/responses"
@@ -44,33 +45,7 @@ def build_request(
             "system": [block],
             "messages": [{"role": "user", "content": user}],
         }
-    # On OpenAI low/medium is reasoning. No hidden coercion to 'none'.
-    payload: dict[str, Any] = {
-        "model": model.model,
-        "max_output_tokens": max_tokens,
-        "reasoning": {"effort": effort},
-        "store": False,
-        "input": [
-            {"role": "developer", "content": system},
-            {"role": "user", "content": user},
-        ],
-        "text": {
-            "format": {
-                "type": "json_schema",
-                "name": output.__name__,
-                "schema": schema,
-                "strict": True,
-            }
-        },
-    }
-    if cache:
-        payload["prompt_cache_key"] = (
-            "lotad-bench-" + digest([model.model, effort, system, schema])[:24]
-        )
-        payload["prompt_cache_options"] = {"mode": "implicit", "ttl": "30m"}
-    else:
-        payload["prompt_cache_options"] = {"mode": "explicit"}
-    return payload
+    return build_openai_request(model.model, effort, system, user, output, max_tokens, cache)
 
 
 def usage_from_response(provider: str, raw: dict[str, Any]) -> Usage:

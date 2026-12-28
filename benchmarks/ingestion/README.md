@@ -16,6 +16,13 @@ resolve tasks, or write to the database.
 | `report.py`, `diagnostics.py`, `templates/` | Offline regrading, paired comparisons, failure inspection and exportable charts |
 | `demo.py` | Explicitly synthetic, offline report preview |
 
+The extraction/decision contracts, OpenAI request builder, simplified prompt and
+feedback prompt are shared with production under `lotad/agents/metadata_*.py`
+and `lotad/agents/prompts/`. The corrected legacy prompt remains benchmark-only.
+Benchmark implementation hashes include the shared modules. Live production
+retrieval supplies current catalog candidates; benchmark runs still use their
+saved pools and cannot write to the database.
+
 ## Reviewed corpus
 
 `cases.json` contains 44 cases reviewed by the user, with 29 catalog-match

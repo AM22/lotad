@@ -6,6 +6,8 @@ import difflib
 import unicodedata
 from typing import Any
 
+from lotad.agents.metadata_contracts import stub_ready as stub_ready
+from lotad.agents.metadata_contracts import validate_selection
 from lotad.benchmark.models import (
     Candidate,
     Case,
@@ -17,18 +19,6 @@ from lotad.benchmark.models import (
 
 MATCHER_VERSION = "fixed-pool-v2"
 GRADER_VERSION = "outcomes-v5"
-
-
-def stub_ready(extraction: Extraction | None) -> bool:
-    """Minimum proposal payload; catalog absence is separately verified in gold labels."""
-    return bool(
-        extraction
-        and extraction.video_type == "single_song"
-        and extraction.song_title
-        and extraction.song_title.strip()
-        and (extraction.arranger_names or extraction.circle_name)
-        and (extraction.original_song_names or extraction.is_original_composition is True)
-    )
 
 
 def available_matches(case: Case) -> list[list[str]]:
@@ -136,25 +126,7 @@ def rules_decision(case: Case, extraction: Extraction) -> Decision:
 
 
 def validate_decision(case: Case, extraction: Extraction, decision: Decision) -> None:
-    allowed = {candidate_key(c) for c in case.candidates}
-    if not set(decision.matches) <= allowed:
-        raise ValueError("Feedback selected an ID outside the frozen candidate pool")
-    if decision.action == "match" and extraction.video_type in {"preview", "unknown"}:
-        raise ValueError("Preview/unknown cannot be automatically ingested")
-    if decision.action == "stub" and not stub_ready(extraction):
-        raise ValueError("Stub proposal needs a single title, creator and source/original evidence")
-    if decision.action != "match":
-        return
-    if extraction.video_type in {"single_song", "full_album"}:
-        entity = "album" if extraction.video_type == "full_album" else "song"
-        if len(decision.matches) != 1 or not decision.matches[0].startswith(entity + ":"):
-            raise ValueError(f"Expected exactly one {entity} candidate")
-    if extraction.video_type == "composite_tracks" and (
-        not extraction.tracks
-        or len(decision.matches) != len(extraction.tracks)
-        or any(not key.startswith("song:") for key in decision.matches)
-    ):
-        raise ValueError("Composite requires a song candidate for every identified recording")
+    validate_selection(case.candidates, extraction, decision)
 
 
 def field_matches(field: str, actual: Any, expected: Any) -> bool:

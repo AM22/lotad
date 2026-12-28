@@ -179,7 +179,15 @@ async def run(
             "evidence_hash": evidence_hash(dataset),
             "matrix": matrix.model_dump(),
             "implementation": digest(
-                {p.name: p.read_text() for p in Path(__file__).parent.glob("*.py")}
+                {
+                    p.relative_to(Path(__file__).parents[1]).as_posix(): p.read_text(
+                        encoding="utf-8"
+                    )
+                    for p in [
+                        *Path(__file__).parent.glob("*.py"),
+                        *Path(__file__).parents[1].joinpath("agents").glob("metadata_*.py"),
+                    ]
+                }
             ),
             "adapter": ADAPTER_VERSION,
             "matcher": MATCHER_VERSION,
