@@ -2,14 +2,43 @@
 
 from __future__ import annotations
 
+import asyncio
+from copy import deepcopy
 from unittest.mock import MagicMock
 
+import click
+import pytest
 import sqlalchemy as sa
+from click.testing import CliRunner
 
 from lotad.cli.tasks import _wizards
 from lotad.db.models import TaskType, tasks
 from lotad.ingestion.pipeline import IngestPipeline
 from tests.test_playlist_sync import sync_db as sync_db
+
+
+@pytest.mark.parametrize("user_input", ["q\n", "Q\n", " q \n", "\n"])
+@pytest.mark.parametrize("fail_count", [0, _wizards.manager.ENRICH_FAIL_LIMIT])
+def test_unenriched_ingest_wizard_quits_without_changing_task(monkeypatch, user_input, fail_count):
+    ctx = {
+        "task": {"data": {"title": "Album crossfade", "enrich_fail_count": fail_count}},
+        "video": {"title": "Album crossfade", "duration_seconds": 301},
+    }
+    original = deepcopy(ctx)
+    engine = MagicMock(side_effect=AssertionError("Quitting must not access the database"))
+    monkeypatch.setattr(_wizards, "get_engine", engine)
+
+    @click.command()
+    def wizard():
+        asyncio.run(_wizards._resolve_ingest_failed(16848, ctx))
+
+    result = CliRunner().invoke(wizard, input=user_input)
+
+    assert result.exit_code == 0, result.output
+    assert "Quit." in result.output
+    assert result.output.count("Choice") == 1
+    assert ctx == original
+    engine.assert_not_called()
 
 
 def test_ingestion_dropped_tasks_preserve_independent_playlist_context(sync_db):
