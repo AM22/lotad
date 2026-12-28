@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from lotad.benchmark.context import CommentSupplement, with_comments
-from lotad.benchmark.matching import grade
+from lotad.benchmark.matching import grade, rules_decision
 from lotad.benchmark.models import (
     Candidate,
     Decision,
@@ -122,15 +122,20 @@ def test_severity_weights_reject_typos_and_support_partial_overrides():
     )
 
 
-def test_all_reviewed_labels_have_traceable_catalog_evidence():
+def test_all_reviewed_labels_have_traceable_evidence():
     root = Path(__file__).parents[2] / "benchmarks" / "ingestion"
     dataset = read_dataset(root / "cases.json")
     audit = json.loads((root / "catalog-evidence.json").read_text())
-    assert len(dataset.cases) == 43
+    assert len(dataset.cases) == 44
     for case in dataset.cases:
         labels = case.labels
         assert labels.outcome and labels.rationale and labels.checked_at and labels.evidence
         assert labels.status == "reviewed" and labels.reviewer
+        if labels.catalog_status == "not_applicable":
+            assert labels.outcome == "exclude"
+            assert labels.acceptable_matches == [[]] and not labels.related_version_matches
+            assert not labels.verification_refs
+            continue
         assert labels.verification_refs
         assert set(labels.verification_refs) <= set(audit["cases"][case.id])
         verified = set()
@@ -146,6 +151,33 @@ def test_all_reviewed_labels_have_traceable_catalog_evidence():
                     verified.update(f"song:{track['id']}" for track in item["tracks"])
         for expected in [*labels.acceptable_matches, *labels.related_version_matches]:
             assert set(expected) <= verified, case.id
+
+
+def test_explicit_xfd_is_excluded_without_prior_enrichment():
+    dataset = read_dataset(Path(__file__).parents[2] / "benchmarks/ingestion/cases.json")
+    case = next(c for c in dataset.cases if c.id == "task-16848")
+    assert case.historical["classification"] == {} and case.historical["match"] == {}
+    assert case.candidates_frozen and not case.candidates
+    assert "クロスフェード" in case.video.title
+    assert "クロスフェードデモ" in case.video.description
+    assert case.labels.outcome == "exclude" and case.labels.video_type == "preview"
+    extracted = Extraction(
+        video_type="preview",
+        confidence_in_classification="HIGH",
+        album_title="Bullet of Darkness",
+        circle_name="AIR WINDOW",
+    )
+    decision = rules_decision(case, extracted)
+    assert decision.action == "exclude"
+    result = grade(case, extracted, decision)
+    assert result["outcome_correct"] and result["severity_penalty"] == 0
+    assert all(result["fields"].values())
+    wrong = extracted.model_copy(update={"video_type": "full_album"})
+    assert not grade(case, wrong, rules_decision(case, wrong))["outcome_correct"]
+    original = dataset.model_copy(update={"cases": dataset.cases[:-1]})
+    assert evidence_hash(original) == (
+        "c75ecaf5351be3f025ce80838fe3be39fa2fc0def2b168b232a493c58a27f308"
+    )
 
 
 def test_known_version_mismatch_is_still_wrong_but_less_severe():

@@ -1,8 +1,8 @@
 {
   "schema_version": 3,
-  "name": "ingestion-hard-cases-v1",
+  "name": "ingestion-hard-cases-v2",
   "captured_at": "2026-12-05 10:36:17.838074+00:00",
-  "selection_notes": "43 deliberately difficult cases reviewed by the user. Review completed 2026-12-27 UTC, including approval of unmentioned cases. Labels distinguish source-visible extraction targets from ungraded reference facts; review is a valid final expected action. Frozen base source metadata/candidates are unchanged. No local DB resolution is treated as an answer.",
+  "selection_notes": "44 deliberately difficult cases reviewed by the user. Initial 43-case review completed 2026-12-27 UTC, including approval of unmentioned cases; task 16848 added as a user-confirmed XFD on 2026-12-28 from a separate read-only snapshot. Labels distinguish source-visible extraction targets from ungraded reference facts; review is a valid final expected action. The initial 43 source snapshots/candidate pools are unchanged. No local DB resolution is treated as an answer.",
   "cases": [
     {
       "id": "task-1210",
@@ -12219,6 +12219,83 @@
           "https://touhoudb.com/S/577"
         ],
         "reviewer": "User — conversation review completed 2026-12-27 UTC"
+      }
+    },
+    {
+      "id": "task-16848",
+      "tags": [
+        "preview",
+        "xfd",
+        "unenriched"
+      ],
+      "selection_reason": "User-confirmed XFD positive to test exclusion of album previews without historical LLM enrichment.",
+      "video": {
+        "video_id": "Z4SDWMip-m0",
+        "title": "【C109】Bullet of Darkness【東方アレンジCD クロスフェード】 by AIR WINDOW",
+        "description": "コミケ109で頒布するＣＤのクロスフェードデモです。\n\n●頒布場所\n・12/30　コミックマーケット109　東Ｏ01a『AIR WINDOW』\n\n●価格：500円\n\n\n●ジャケットデザイン\n・きのにく\nhttps://x.com/kinonick123\n\n\n●メンバー\nocchii\nhttps://x.com/occhii_AW\n\nwaienu\nhttps://x.com/ynet_ynet_ynet\n\nmakoto\n\nチャンネル登録はこちらからお願いします！\n→https://www.youtube.com/user/airwindow06\n\n●HP→http://airwindow.net/",
+        "channel_name": "AIR WINDOW",
+        "duration_seconds": 301,
+        "is_album_hint": true,
+        "comments": []
+      },
+      "task_ids": [
+        16848
+      ],
+      "historical": {
+        "task_status": "DISMISSED",
+        "task_type": "INGEST_FAILED",
+        "match_confidence": null,
+        "classification": {},
+        "match": {},
+        "title_source": "video snapshot",
+        "candidate_seeds": [],
+        "candidate_queries": [],
+        "captured_at": "2026-12-28 07:20:03.139157+00:00"
+      },
+      "candidates": [],
+      "candidates_frozen": true,
+      "candidate_provenance": [
+        "No archived LLM matches or classification; no candidate seeds were available.",
+        "Empty pool frozen from source-only evidence. No catalog search was performed: the title and description explicitly identify an XFD, whose exclusion does not depend on catalog presence.",
+        "Captured in a read-only database transaction at 2026-12-28 07:20:03.139157+00:00"
+      ],
+      "labels": {
+        "status": "reviewed",
+        "outcome": "exclude",
+        "confidence": "high",
+        "catalog_status": "not_applicable",
+        "checked_at": "2026-12-28",
+        "rationale": "The user identifies this upload as an XFD; the stored title says クロスフェード and the description explicitly calls it a クロスフェードデモ. Exclude this album preview rather than ingesting it as the complete album or a song stub.",
+        "review_flags": [],
+        "verification_refs": [],
+        "reference_facts": {},
+        "input_limits": [
+          "No historical LLM enrichment or catalog candidates are available. Neither is required to identify this explicitly labeled preview.",
+          "The description lists circle members, not per-track credits or a track list; those fields are ungraded.",
+          "Album catalog presence is unverified and irrelevant to excluding this preview."
+        ],
+        "related_version_matches": [],
+        "forbidden_original_song_names": [],
+        "stub_fields": [],
+        "video_type": "preview",
+        "fields": {
+          "album_title": [
+            "Bullet of Darkness"
+          ],
+          "circle_name": [
+            "AIR WINDOW"
+          ]
+        },
+        "acceptable_matches": [
+          []
+        ],
+        "evidence": [
+          "User review on 2026-12-28 identifies task 16848 as an XFD positive.",
+          "Stored video title: 【C109】Bullet of Darkness【東方アレンジCD クロスフェード】 by AIR WINDOW",
+          "Stored description opens: コミケ109で頒布するＣＤのクロスフェードデモです。",
+          "Source snapshot: https://www.youtube.com/watch?v=Z4SDWMip-m0; read from the database at 2026-12-28 07:20:03.139157+00:00. No media was fetched."
+        ],
+        "reviewer": "user; assistant verified against the stored title and description"
       }
     }
   ]

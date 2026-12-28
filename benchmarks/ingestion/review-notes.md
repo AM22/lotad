@@ -3,13 +3,18 @@
 The user completed review of all 43 cases on December 27, 2026 UTC, approving
 unmentioned cases as drafted. Earlier review covered through #2157; the final
 review covered the remainder and resolved the general inclusion policy.
-`cases.json` now records all 43 as reviewed, with the corrections below. A
+The initial 43 cases were marked reviewed, with the corrections below. Task
+#16848 was added as a reviewed XFD on December 28, bringing the total to 44. A
 reviewed label can intentionally require manual review: it is an approved
 expected behavior, not a claim that every fact is known.
 
 No production DB writes or paid model calls were made to apply this review.
-The original video metadata and candidate pools remain unchanged; their hash is
+The original 43 video snapshots and candidate pools remain unchanged; their hash is
 `c75ecaf5351be3f025ce80838fe3be39fa2fc0def2b168b232a493c58a27f308`.
+The expanded 44-case corpus has evidence hash
+`d5b45e57c43a3dbb1a668fc401543a760e9532801a56fc9b93bb71b557ddf768`.
+The comments supplement now targets that corpus; its comments and labels are
+unchanged. Existing 43-case run directories remain bound to their saved inputs.
 Additional public catalog GET evidence is in `review-catalog-evidence.json`.
 
 ## Corrections and decisions
@@ -32,6 +37,7 @@ Additional public catalog GET evidence is in `review-catalog-evidence.json`.
 | 9301 Trust me ! | Catalog establishes originality, but description does not. Source-only `is_original_composition` remains null; verified originality is reference-only enrichment. |
 | 5051 KAGED In | User confirms arrangement and supplies a comment naming Legend of Kage. Title-based speculation from another model is not evidence. Base text requires review/unknown originality; comments condition expects an arrangement stub with that source and Wookywok attribution. |
 | 3036 厄神様のカップルダンス | Song 46292 is correct; catalog originalVersionId and user identify 運命のダークサイド, song 577. Description has typos and repeats the arrangement title as the source. Do not require source-only extraction to recover the actual original. |
+| 16848 Bullet of Darkness | User-confirmed AIR WINDOW XFD, added on December 28. Stored title says クロスフェード and description explicitly says クロスフェードデモ. Expect `preview` and `exclude`. No historical enrichment is needed. Circle members are not per-track artist credits. The dismissed task status is context, not the reason for exclusion. |
 
 The other cases are approved as drafted, including remixer/original-arranger
 credit alternatives and archived-video identification. Where source access is
@@ -60,9 +66,12 @@ adaptive `request_more_context` step. It does not measure whether the model asks
 for comments, whether an API relevance search returns the useful comments, or the
 extra request latency/cost. That remains a distinct harness experiment.
 
-After correcting #2157 there are no confirmed preview/exclusion positives in
-these 43 cases. Add a verified XFD before drawing conclusions about exclusion
-recall; the scorer supports exclusion and has synthetic coverage.
+The original 43 cases had no confirmed preview/exclusion positives after #2157
+was corrected. #16848 adds one explicit positive using source text and user
+review; catalog presence is not applicable to its exclusion. Its frozen empty
+candidate pool records the lack of archived candidates, not a failed catalog
+search. This enables an exclusion check, but one positive is not enough to
+generalize exclusion recall.
 
 ## Separate follow-up work
 

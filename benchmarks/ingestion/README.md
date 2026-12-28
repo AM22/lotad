@@ -18,20 +18,25 @@ resolve tasks, or write to the database.
 
 ## Reviewed corpus
 
-`cases.json` contains 43 cases reviewed by the user, with 29 catalog-match
-outcomes, six stub proposals and eight review outcomes in the description-only
-condition. All originated as ingestion-failure tasks; 37 were open and six
-resolved when captured. Historical task status, predictions and resolved links
+`cases.json` contains 44 cases reviewed by the user, with 29 catalog-match
+outcomes, six stub proposals, eight review outcomes and one preview exclusion in
+the description-only condition. All originated as ingestion-failure tasks; 37
+were open, six resolved and one dismissed when captured. Historical task status,
+predictions and resolved links
 are context rather than ground truth.
 
 The initial 40 cases came from the December 5, 2026 read-only snapshot; three
 additional cases cover clear catalog matches obscured by metadata differences.
+Task #16848 was added from a separate December 28, 2026 read-only snapshot as a
+confirmed XFD. The original 43 inputs remain unchanged; adding a case changes
+the corpus evidence hash and requires a new run directory. The comments
+supplement is bound to this expanded corpus.
 The final review is recorded in `review-notes.md`. It covers translated and
 numbered titles, artist-role confusion, covers, remasters, vocal/instrumental
 versions, original compositions, albums, EPs and medleys.
 
 The corpus includes 116 frozen candidates. Twenty-nine pools are nonempty and
-14 are empty; 11 correct catalog matches are absent from their pools. Three
+15 are empty; 11 correct catalog matches are absent from their pools. Three
 unavailable uploads use archived titles/descriptions. These inputs test
 extraction and fixed-pool matching, not complete production retrieval recall.
 No label, selection rationale, review note or historical prediction enters a
@@ -44,9 +49,14 @@ checks are in `review-catalog-evidence.json`. Bounded not-found searches do not
 prove permanent catalog absence. Capture uses a PostgreSQL repeatable-read,
 read-only transaction and rolls back; catalog verification uses public GETs.
 
-There are currently no confirmed preview/XFD positives: human review identified
-#2157 as spoken promotion followed by one song, whose identity is not in the
-text. Exclusion recall needs a verified positive case before interpretation.
+Task #16848, AIR WINDOW's *Bullet of Darkness*, is a confirmed XFD: both the
+stored title and description explicitly identify a crossfade demo. Its expected
+classification is `preview`, with outcome `exclude`. Prior LLM enrichment is not
+required; the benchmark extracts metadata afresh. Its empty candidate pool does
+not assert catalog absence, and no catalog search is required for this exclusion.
+One positive enables an exclusion check but cannot establish broad exclusion
+recall. #2157 remains a review case: spoken promotion followed by one song, whose
+identity is not in the text.
 
 ## Experiment matrix
 
@@ -58,8 +68,8 @@ text. Exclusion recall needs a verified positive case before interpretation.
 | GPT-6 Luna | none | disabled | 4 |
 
 Each setting crosses corrected-legacy/simplified prompts and rules/feedback
-matching. The 24 variants produce 1,032 case results, with at most 516 extraction
-and 516 feedback calls. Rules and feedback share each extraction result;
+matching. The 24 variants produce 1,056 case results, with at most 528 extraction
+and 528 feedback calls. Rules and feedback share each extraction result;
 feedback receives the same frozen pool and may reject the proposed identity.
 
 The legacy prompt derives from production at commit

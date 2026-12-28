@@ -336,7 +336,7 @@ def test_demo_is_explicitly_synthetic_and_refuses_overwrite(tmp_path, monkeypatc
     dataset = read_dataset(Path(__file__).parents[2] / "benchmarks/ingestion/cases.json")
     result = make_demo(dataset, tmp_path / "preview")
     assert result["synthetic"] and len(result["variants"]) == 4
-    assert all(s["cases"] == 43 for s in result["variants"])
+    assert all(s["cases"] == len(dataset.cases) for s in result["variants"])
     page = (tmp_path / "preview/report/explorer.html").read_text()
     assert "ILLUSTRATIVE DATA" in page and '"synthetic": true' in page
     data = json.loads((tmp_path / "preview/report/graded-results.json").read_text())
