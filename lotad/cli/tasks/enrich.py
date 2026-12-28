@@ -8,8 +8,10 @@ from typing import Any
 
 import click
 import sqlalchemy as sa
+from rich.markup import escape
 
-from lotad.agents.llm_extractor import LLMExtractor, VideoType
+from lotad.agents.feedback_extractor import MetadataProviderError, ingestion_extractor
+from lotad.agents.llm_extractor import MatchResult, VideoType
 from lotad.cli.tasks._group import tasks
 from lotad.cli.tasks._shared import _CONFIDENCE_COLOR, _get_data, console
 from lotad.config import get_settings
@@ -32,7 +34,12 @@ from lotad.tasks import manager
     default=False,
     help="Enrich all unenriched INGEST_FAILED tasks (respects --limit).",
 )
-@click.option("--dry-run", is_flag=True, default=False, help="Print prompt without API calls.")
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    default=False,
+    help="Show selected inputs without API calls or writes.",
+)
 @click.option(
     "--limit",
     default=None,
@@ -76,6 +83,8 @@ def _identify_service(exc: Exception) -> str:
     2. URL on the request object      → TOUHOUDB or YOUTUBE API
     3. Module name heuristic          → best guess
     """
+    if isinstance(exc, MetadataProviderError):
+        return "OPENAI API"
     try:
         import anthropic as _anthropic
 
@@ -93,16 +102,35 @@ def _identify_service(exc: Exception) -> str:
             return "YOUTUBE API"
         if "anthropic" in url:
             return "CLAUDE API"
+        if "api.openai.com" in url:
+            return "OPENAI API"
 
     mod = type(exc).__module__ or ""
     if "anthropic" in mod:
         return "CLAUDE API"
     if "httpx" in mod:
-        return "TOUHOUDB"  # httpx is only used for TouhouDB in this codebase
+        return "HTTP API"
     if "google" in mod or "youtube" in mod:
         return "YOUTUBE API"
 
     return type(exc).__module__.split(".")[0].upper() or "UNKNOWN"
+
+
+def _enrichment_data(result: MatchResult) -> dict[str, Any]:
+    # Replace both fields so a new review/stub/exclude cannot expose an older accepted match.
+    return {
+        "llm_match": result.model_dump(mode="json"),
+        "llm_classification": result.classification.model_dump(mode="json"),
+    }
+
+
+def _can_auto_ingest(result: MatchResult) -> bool:
+    return bool(
+        result.confidence == "HIGH"
+        and result.best_match
+        and result.video_type == VideoType.SINGLE_SONG
+        and (result.decision is None or result.decision.action == "match")
+    )
 
 
 async def _run_enrich(
@@ -133,6 +161,22 @@ async def _run_enrich(
         console.print("[green]No unenriched INGEST_FAILED tasks found.[/green]")
         return
 
+    if not dry_run:
+        key_present = (
+            settings.openai_api_key
+            if settings.ingestion_llm_backend == "openai_feedback"
+            else settings.anthropic_api_key
+        )
+        if not key_present:
+            key_name = (
+                "OPENAI_API_KEY"
+                if settings.ingestion_llm_backend == "openai_feedback"
+                else "ANTHROPIC_API_KEY"
+            )
+            raise click.ClickException(
+                f"{key_name} is required for {settings.ingestion_llm_backend}"
+            )
+
     total = len(task_rows)
     console.print(f"Enriching {total} INGEST_FAILED task(s)...\n")
 
@@ -142,9 +186,10 @@ async def _run_enrich(
 
     yt_client = YouTubeClient(settings)
 
-    async with TouhouDBClient.from_settings(settings) as tdb:
-        extractor = LLMExtractor(settings=settings, tdb_client=tdb, youtube_client=yt_client)
-
+    async with (
+        TouhouDBClient.from_settings(settings) as tdb,
+        ingestion_extractor(settings, tdb, yt_client) as extractor,
+    ):
         for i, task_row in enumerate(task_rows, 1):
             tid = task_row["id"]
             data = _get_data(task_row)
@@ -193,6 +238,13 @@ async def _run_enrich(
                     )
             except Exception as exc:
                 service = _identify_service(exc)
+                if isinstance(exc, MetadataProviderError) and exc.http_status is not None:
+                    console.print(f"[red]{escape(str(exc))}[/red]")
+                    console.print(
+                        "[yellow]Stopping enrichment after a provider rejection; "
+                        "task failure counts were not changed.[/yellow]"
+                    )
+                    raise click.ClickException(str(exc)) from exc
                 if verbose:
                     exc_name = f"{type(exc).__module__}.{type(exc).__name__}"
                     req = getattr(exc, "request", None)
@@ -226,18 +278,13 @@ async def _run_enrich(
             conf = result.confidence
             conf_color = _CONFIDENCE_COLOR.get(conf, "white")
 
-            extra: dict[str, Any] = {}
-            if result.best_match:
-                extra["llm_match"] = result.model_dump(mode="json")
-            else:
-                extra["llm_classification"] = result.classification.model_dump(mode="json")
-
             with engine.begin() as conn:
-                manager.merge_task_data(conn, tid, extra)
+                manager.merge_task_data(conn, tid, _enrichment_data(result))
 
             # Auto-ingest HIGH confidence single_song matches only
             # (albums and composites require manual review to avoid bulk mistakes)
-            if conf == "HIGH" and result.best_match and result.video_type == VideoType.SINGLE_SONG:
+            if _can_auto_ingest(result):
+                assert result.best_match is not None
                 playlist_db_id = data.get("playlist_db_id")
                 if playlist_db_id:
                     item = PlaylistItem(
@@ -288,7 +335,13 @@ async def _run_enrich(
                         continue
                     # Fall through to awaiting_review if pipeline failed
 
-            if result.best_match:
+            if result.decision and result.decision.action != "match":
+                console.print(
+                    f"[{i}/{total}] #{tid} {short_title!r} → {result.decision.action}: "
+                    + escape(result.decision.reason)
+                )
+                awaiting_review += 1
+            elif result.best_match or result.track_results:
                 console.print(
                     f"[{i}/{total}] #{tid}  {short_title!r}  "
                     f"[{conf_color}]{conf}[/{conf_color}]  → awaiting review"

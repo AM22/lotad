@@ -85,6 +85,9 @@ def _llm_status_cell(row: Any) -> str:
     data = _get_data(row)
     llm_match = data.get("llm_match")
     if llm_match:
+        action = (llm_match.get("decision") or {}).get("action")
+        if action and action != "match":
+            return f"[yellow]{action}[/yellow]"
         conf = llm_match.get("confidence", "")
         color = _CONFIDENCE_COLOR.get(conf, "white")
         return f"[{color}]{conf}[/{color}]"

@@ -1,14 +1,4 @@
-"""LLM-based video classification and TouhouDB matching.
-
-Two-step pipeline:
-  1. Claude API (tool-use, structured output) — classify the video type and
-     extract structured search terms from the YouTube title + description.
-  2. Python — search TouhouDB, score each candidate deterministically, pick
-     the best match and assign a confidence level.
-
-The LLM is NOT used for scoring; scoring is fully deterministic so it can
-be audited and tuned without API cost.
-"""
+"""Shared production result models and the legacy Claude/rules matching backend."""
 
 from __future__ import annotations
 
@@ -23,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import anthropic
 from pydantic import BaseModel, Field
 
+from lotad.agents.metadata_contracts import Decision
 from lotad.config import Settings
 from lotad.db.models import ConfidenceLevel
 from lotad.ingestion.touhoudb_client import TouhouDBClient
@@ -52,6 +43,8 @@ class VideoType(StrEnum):
     SINGLE_SONG = "single_song"
     FULL_ALBUM = "full_album"
     COMPOSITE_TRACKS = "composite_tracks"
+    PREVIEW = "preview"
+    UNKNOWN = "unknown"
 
 
 class TrackInfo(BaseModel):
@@ -84,7 +77,7 @@ class VideoClassification(BaseModel):
     # Composite tracks
     tracks: list[TrackInfo] = Field(default_factory=list)
 
-    # Whether the video is an original ZUN-sourced composition (not an arrangement).
+    # Whether the recording is an independent composition (not an arrangement).
     # Songs that fall through to stub insertion are disproportionately original
     # compositions since they often won't be on TouhouDB.
     # null = uncertain; true = original; false = arrangement.
@@ -116,6 +109,8 @@ class MatchResult(BaseModel):
     # Composite: per-track sub-results
     track_results: list[MatchResult] = Field(default_factory=list)
     score_breakdown: dict[str, float] = Field(default_factory=dict)
+    decision: Decision | None = None
+    llm_metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -668,7 +663,11 @@ class LLMExtractor:
         self._settings = settings
         self._tdb = tdb_client
         self._yt = youtube_client
-        self._client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+        self._client: anthropic.AsyncAnthropic | None = None
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.close()
 
     async def classify_video(
         self,
@@ -692,6 +691,10 @@ class LLMExtractor:
             comments are disabled, the second pass still runs — just without
             the extra context.
         """
+        if not self._settings.anthropic_api_key:
+            raise ValueError("ANTHROPIC_API_KEY is required for claude_legacy ingestion")
+        if self._client is None:
+            self._client = anthropic.AsyncAnthropic(api_key=self._settings.anthropic_api_key)
         dur_str = (
             f"{duration_seconds // 60}:{duration_seconds % 60:02d}"
             if duration_seconds

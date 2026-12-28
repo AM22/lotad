@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
+from typing import Literal
 
 from dotenv import load_dotenv
 from pydantic import Field
@@ -16,7 +18,15 @@ class Settings(BaseSettings):
 
     database_url: str = Field(..., description="PostgreSQL DSN, e.g. postgresql+psycopg://...")
 
-    anthropic_api_key: str = Field(..., description="Anthropic API key for Claude")
+    anthropic_api_key: str = Field(default="", repr=False, description="Key for legacy Claude mode")
+    openai_api_key: str = Field(default="", repr=False, description="Key for OpenAI feedback mode")
+    ingestion_llm_backend: Literal["openai_feedback", "claude_legacy"] = "openai_feedback"
+    openai_model: str = "gpt-6-luna"
+    openai_reasoning_effort: Literal["none", "low", "medium", "high"] = "none"
+    ingestion_max_output_tokens: int = Field(default=4096, ge=256, le=32768)
+    ingestion_prompt_cache: bool = True
+    ingestion_extraction_prompt_path: Path | None = None
+    ingestion_feedback_prompt_path: Path | None = None
     anthropic_model: str = Field(
         "claude-sonnet-4-6", description="Model ID for metadata extraction"
     )

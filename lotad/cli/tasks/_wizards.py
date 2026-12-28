@@ -7,6 +7,7 @@ from typing import Any
 
 import click
 import sqlalchemy as sa
+from rich.markup import escape
 
 from lotad.agents.llm_extractor import VideoClassification, VideoType
 from lotad.cli.originals import _resolve_original_song_chain_tasks
@@ -43,17 +44,29 @@ async def _resolve_ingest_failed(task_id: int, ctx: dict[str, Any]) -> None:
         llm_cls = data.get("llm_classification") or (
             llm_match.get("classification") if llm_match else None
         )
-        has_match = llm_match and llm_match.get("best_match")
+        decision = llm_match.get("decision") or {}
+        if decision:
+            console.print(f"[bold]Recommendation: {escape(decision['action'])}[/bold]")
+            console.print(escape(decision.get("reason", "")))
+        has_match = bool(llm_match.get("best_match")) or bool(
+            decision.get("action") == "match" and llm_match.get("track_results")
+        )
 
         if has_match:
-            best = llm_match["best_match"]
+            best = llm_match.get("best_match")
             conf = llm_match.get("confidence", "?")
             conf_color = _CONFIDENCE_COLOR.get(conf, "white")
-            console.print(
-                f"LLM Match [[{conf_color}]{conf}[/{conf_color}]]: "
-                f"#{best['touhoudb_id']} {best['name']!r} — {best.get('artist_string', '?')}  "
-                f"({_fmt_duration(best.get('duration_seconds'))})"
-            )
+            if best:
+                console.print(
+                    f"LLM Match [[{conf_color}]{conf}[/{conf_color}]]: "
+                    f"#{best['touhoudb_id']} {best['name']!r} — {best.get('artist_string', '?')}  "
+                    f"({_fmt_duration(best.get('duration_seconds'))})"
+                )
+            else:
+                console.print(
+                    f"LLM matched {len(llm_match['track_results'])} recordings; "
+                    "review before ingesting."
+                )
             console.print()
             console.print("[1] Accept LLM match → ingest via pipeline")
             console.print("[2] Enter a different TouhouDB song ID")
@@ -118,6 +131,7 @@ async def _resolve_ingest_failed(task_id: int, ctx: dict[str, Any]) -> None:
                             "Enter song IDs manually via option [3].[/red]"
                         )
                 else:
+                    assert best is not None
                     await _do_ingest_single(task_id, data, video, best["touhoudb_id"])
                     return
             elif choice == "2":
@@ -161,11 +175,13 @@ async def _resolve_ingest_failed(task_id: int, ctx: dict[str, Any]) -> None:
                 return
 
         elif llm_cls:
-            console.print("[yellow]LLM found no TouhouDB match.[/yellow]")
+            console.print("[yellow]No accepted catalog match.[/yellow]")
             _print_classification_summary(llm_cls)
             console.print()
-            console.print("[1] Edit fields → insert song stub (no TouhouDB linkage)")
-            console.print("[2] Accept as-is → insert song stub")
+            can_stub = llm_cls.get("video_type") == VideoType.SINGLE_SONG
+            if can_stub:
+                console.print("[1] Edit fields → insert song stub (no TouhouDB linkage)")
+                console.print("[2] Accept as-is → insert song stub")
 
             # Label option [3] based on the specific composite sub-type.
             vtype_str = llm_cls.get("video_type", "")
@@ -183,9 +199,15 @@ async def _resolve_ingest_failed(task_id: int, ctx: dict[str, Any]) -> None:
             console.print("[4] Change video type classification")
             console.print("[D] Dismiss")
             console.print("[Q] Quit")
-            choice = click.prompt("Choice", default="D").strip().upper()
+            choice = click.prompt("Choice", default="Q" if decision else "D").strip().upper()
 
             if choice in ("1", "2"):
+                if not can_stub:
+                    console.print(
+                        "[yellow]Only a single recording can be inserted as a song stub. "
+                        "Correct the classification first.[/yellow]"
+                    )
+                    continue
                 if choice == "1":
                     llm_cls = _prompt_classification_overrides(llm_cls)
                 await _do_ingest_stub(task_id, data, video, llm_cls)

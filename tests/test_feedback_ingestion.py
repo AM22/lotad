@@ -1,0 +1,452 @@
+"""Production feedback regressions with mocked HTTP, catalog and database boundaries."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import click
+import httpx
+import pytest
+from click.testing import CliRunner
+
+from lotad.agents.feedback_extractor import (
+    OPENAI_URL,
+    FeedbackExtractor,
+    MetadataProviderError,
+    catalog_candidate,
+    ingestion_extractor,
+)
+from lotad.agents.llm_extractor import LLMExtractor, VideoClassification, VideoType
+from lotad.agents.metadata_contracts import Decision, Extraction
+from lotad.benchmark.models import Matrix
+from lotad.benchmark.providers import build_request
+from lotad.cli.tasks import _wizards
+from lotad.cli.tasks.enrich import _can_auto_ingest, _enrichment_data, _run_enrich
+from lotad.cli.tasks.show import _render_ingest_failed_section
+from lotad.config import Settings
+from lotad.ingestion.touhoudb_models import AlbumDetail, SongDetail
+
+
+@pytest.fixture
+def settings():
+    return Settings(
+        _env_file=None,
+        database_url="sqlite://",
+        youtube_api_key="test",
+        openai_api_key="test-openai-key",
+        anthropic_api_key="",
+        ingestion_llm_backend="openai_feedback",
+    )
+
+
+@pytest.fixture
+def tdb():
+    return SimpleNamespace(
+        search_artists=AsyncMock(return_value=[]),
+        search_songs=AsyncMock(return_value=[]),
+        search_albums=AsyncMock(return_value=[]),
+    )
+
+
+def extraction(**changes):
+    values = {
+        "video_type": "single_song",
+        "confidence_in_classification": "HIGH",
+        "song_title": "蛍狩り",
+        "arranger_names": ["Escarmew"],
+        "original_song_names": ["Source theme"],
+    }
+    values.update(changes)
+    return Extraction(**values)
+
+
+def completion(value, **changes):
+    result = {
+        "id": "resp-test",
+        "model": "gpt-6-luna",
+        "status": "completed",
+        "output": [
+            {
+                "type": "message",
+                "content": [{"type": "output_text", "text": value.model_dump_json()}],
+            }
+        ],
+        "usage": {
+            "input_tokens": 100,
+            "output_tokens": 40,
+            "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 30},
+            "output_tokens_details": {"reasoning_tokens": 0},
+        },
+    }
+    result.update(changes)
+    return result
+
+
+def responses(respx_mock, extracted, decision):
+    return respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extracted)),
+            httpx.Response(200, json=completion(decision)),
+        ]
+    )
+
+
+async def find(extractor):
+    return await extractor.find_match(
+        title="Translated upload title",
+        description="Title: 蛍狩り\nArranger: Escarmew",
+        duration_seconds=301,
+        channel_name="Uploader",
+        youtube_video_id="abcdefghijk",
+    )
+
+
+async def test_live_feedback_uses_winning_request_and_overrides_candidate_order(
+    settings, tdb, respx_mock
+):
+    from pathlib import Path
+
+    from lotad.agents.metadata_api import prompt_text
+
+    tdb.search_songs.return_value = [
+        SongDetail(id=1, name="Source theme", songType="Original", artistString="ZUN"),
+        SongDetail(id=2, name="蛍狩り", lengthSeconds=301, artistString="Escarmew"),
+    ]
+    route = responses(
+        respx_mock,
+        extraction(),
+        Decision(action="match", matches=["song:2"], reason="Recording and arranger agree"),
+    )
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert result.best_match.touhoudb_id == 2 and _can_auto_ingest(result)
+    assert result.decision.action == "match"
+    payload = json.loads(route.calls[0].request.content)
+    matrix = Matrix.model_validate_json(
+        (Path(__file__).parents[1] / "benchmarks/ingestion/matrix.json").read_text()
+    )
+    model = next(m for m in matrix.models if m.name == "luna")
+    assert payload == build_request(
+        model,
+        "none",
+        prompt_text("simplified"),
+        payload["input"][1]["content"],
+        Extraction,
+        4096,
+        True,
+    )
+    assert payload["reasoning"] == {"effort": "none"} and payload["store"] is False
+    second = json.loads(route.calls[1].request.content)
+    evidence = json.loads(second["input"][1]["content"])
+    assert [c["key"] for c in evidence["candidates"]] == ["song:1", "song:2"]
+    assert evidence["extraction"]["song_title"] == "蛍狩り"
+    assert result.llm_metadata["stages"][0]["usage"]["input_tokens_details"]["cached_tokens"] == 20
+    assert "test-openai-key" not in json.dumps(result.model_dump())
+    assert "output" not in result.llm_metadata["stages"][0]
+
+
+@pytest.mark.parametrize("action", ["review", "stub", "exclude"])
+async def test_nonmatch_decisions_clear_old_match_and_never_auto_ingest(
+    settings, tdb, respx_mock, action
+):
+    extracted = extraction(video_type="preview") if action == "exclude" else extraction()
+    route = responses(respx_mock, extracted, Decision(action=action, reason="Needs this outcome"))
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert route.call_count == 2
+    assert not _can_auto_ingest(result) and result.best_match is None
+    assert result.decision.action == action
+    old = {
+        "llm_match": {"best_match": {"touhoudb_id": 999}},
+        "llm_classification": {"song_title": "stale"},
+    }
+    old.update(_enrichment_data(result))
+    assert old["llm_match"]["best_match"] is None
+    assert old["llm_match"]["decision"]["action"] == action
+    assert old["llm_classification"]["song_title"] == extracted.song_title
+    if action == "exclude":
+        tdb.search_songs.assert_not_called()
+        tdb.search_artists.assert_not_called()
+
+
+@pytest.mark.parametrize("selection", [["song:999"], ["album:1"], ["song:1", "song:2"]])
+async def test_invalid_feedback_cannot_fall_back_to_a_catalog_match(
+    settings, tdb, respx_mock, selection
+):
+    tdb.search_songs.return_value = [SongDetail(id=i, name="蛍狩り") for i in [1, 2]]
+    responses(
+        respx_mock,
+        extraction(),
+        Decision(action="match", matches=selection, reason="bad selection"),
+    )
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert result.decision.action == "review" and result.best_match is None
+    assert result.llm_metadata["proposed_decision"]["matches"] == selection
+    assert not _can_auto_ingest(result)
+
+
+async def test_unsupported_stub_and_unknown_are_review(settings, tdb, respx_mock):
+    responses(respx_mock, extraction(video_type="unknown"), Decision(action="stub", reason="guess"))
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert result.decision.action == "review" and result.video_type == VideoType.UNKNOWN
+    tdb.search_songs.assert_not_called()
+
+
+@pytest.mark.parametrize("partial", [False, True])
+async def test_album_ids_and_missing_catalog_tracks_stay_manual(settings, tdb, respx_mock, partial):
+    tracks = [
+        {"song": {"id": 11, "name": "First"}},
+        {"song": None if partial else {"id": 12, "name": "Second"}},
+    ]
+    tdb.search_albums.return_value = [AlbumDetail(id=1, name="Album", tracks=tracks)]
+    responses(
+        respx_mock,
+        extraction(video_type="full_album", album_title="Album"),
+        Decision(action="match", matches=["album:1"], reason="album"),
+    )
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert not _can_auto_ingest(result)
+    if partial:
+        assert result.decision.action == "review" and not result.album_track_touhoudb_ids
+    else:
+        assert result.best_match.touhoudb_id == 1
+        assert result.album_track_touhoudb_ids == [11, 12]
+    tdb.search_songs.assert_not_called()
+
+
+async def test_composite_keeps_selected_order_and_timestamps_for_wizard(
+    settings, tdb, respx_mock, monkeypatch
+):
+    tdb.search_songs.side_effect = [
+        [SongDetail(id=11, name="First")],
+        [SongDetail(id=22, name="Second")],
+    ]
+    extracted = extraction(
+        video_type="composite_tracks",
+        tracks=[
+            {"title": "First", "timestamp_seconds": 0},
+            {"title": "Second", "timestamp_seconds": 180},
+        ],
+    )
+    responses(
+        respx_mock,
+        extracted,
+        Decision(action="match", matches=["song:11", "song:22"], reason="both recordings"),
+    )
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert not _can_auto_ingest(result)
+    assert [r.best_match.touhoudb_id for r in result.track_results] == [11, 22]
+    ingest = AsyncMock()
+    monkeypatch.setattr(_wizards, "_do_ingest_composite", ingest)
+    monkeypatch.setattr(_wizards.click, "prompt", lambda *a, **kw: "1")
+    monkeypatch.setattr(
+        _wizards, "_prompt_timestamp_mode", lambda count, hint_timestamps: hint_timestamps
+    )
+    await _wizards._resolve_ingest_failed(
+        1, {"task": {"data": _enrichment_data(result)}, "video": None}
+    )
+    assert ingest.await_args.args[3] == [11, 22]
+    assert ingest.await_args.kwargs["hint_timestamps"] == [0, 180]
+
+
+@pytest.mark.parametrize("stage", ["extraction", "feedback"])
+async def test_truncated_response_never_creates_a_decision(settings, tdb, respx_mock, stage):
+    incomplete = httpx.Response(
+        200,
+        json=completion(
+            extraction(), status="incomplete", incomplete_details={"reason": "max_output_tokens"}
+        ),
+    )
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=(
+            [httpx.Response(200, json=completion(extraction()))] if stage == "feedback" else []
+        )
+        + [incomplete]
+    )
+    with pytest.raises(MetadataProviderError, match="incomplete or truncated"):
+        await find(FeedbackExtractor(settings, tdb))
+    assert route.call_count == (2 if stage == "feedback" else 1)
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 429, 500])
+async def test_provider_rejections_are_not_retried_or_treated_as_no_match(
+    settings, tdb, respx_mock, status
+):
+    route = respx_mock.post(OPENAI_URL).respond(
+        status, json={"error": {"message": "Denied test-openai-key"}}
+    )
+    with pytest.raises(MetadataProviderError) as caught:
+        await find(FeedbackExtractor(settings, tdb))
+    assert caught.value.http_status == status and "test-openai-key" not in str(caught.value)
+    assert route.call_count == 1
+    tdb.search_songs.assert_not_called()
+
+
+async def test_artist_fallbacks_and_role_evidence(settings, tdb, respx_mock):
+    tdb.search_artists.side_effect = [
+        [SimpleNamespace(id=10, name="Circle", additionalNames="")],
+        [SimpleNamespace(id=20, name="Escarmew", additionalNames="")],
+    ]
+    song = SongDetail(
+        id=2,
+        name="蛍狩り",
+        artists=[
+            {
+                "artist": {"id": 20, "name": "Escarmew", "additionalNames": "Alias"},
+                "roles": "Default",
+                "effectiveRoles": "Arranger",
+            }
+        ],
+    )
+    tdb.search_songs.side_effect = [[], [song]]
+    responses(
+        respx_mock,
+        extraction(circle_name="Circle"),
+        Decision(action="match", matches=["song:2"], reason="creator agrees"),
+    )
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert [c.kwargs["artist_id"] for c in tdb.search_songs.await_args_list] == [10, 20]
+    assert result.best_match.touhoudb_id == 2
+    candidate = catalog_candidate(song)
+    assert candidate.artist_credits == ["Escarmew: Arranger"] and candidate.artist_aliases == [
+        "Alias"
+    ]
+
+
+async def test_backend_selection_and_legacy_client_cleanup(settings, tdb):
+    async with ingestion_extractor(settings, tdb) as extractor:
+        assert isinstance(extractor, FeedbackExtractor)
+        assert extractor._client is None
+    legacy = settings.model_copy(
+        update={
+            "ingestion_llm_backend": "claude_legacy",
+            "anthropic_api_key": "claude-key",
+            "openai_api_key": "",
+        }
+    )
+    client = AsyncMock()
+    async with ingestion_extractor(legacy, tdb) as extractor:
+        assert type(extractor) is LLMExtractor
+        extractor._client = client
+    client.close.assert_awaited_once()
+
+
+async def test_custom_prompts_are_explicit_and_hashed(settings, tdb, respx_mock, tmp_path):
+    path = tmp_path / "prompt.txt"
+    path.write_text("Extract metadata 日本語. Return JSON.", encoding="utf-8")
+    settings.ingestion_extraction_prompt_path = path
+    route = responses(respx_mock, extraction(), Decision(action="review", reason="uncertain"))
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert json.loads(route.calls[0].request.content)["input"][0]["content"] == path.read_text(
+        encoding="utf-8"
+    )
+    assert result.llm_metadata["stages"][0]["prompt_hash"]
+
+
+@pytest.mark.parametrize("action", ["review", "exclude"])
+def test_preview_wizard_does_not_offer_or_accept_stub_creation(monkeypatch, action):
+    classification = VideoClassification(video_type=VideoType.PREVIEW).model_dump(mode="json")
+    data = {
+        "llm_classification": classification,
+        "llm_match": {
+            "classification": classification,
+            "decision": {"action": action, "reason": "XFD"},
+        },
+    }
+    stub = AsyncMock()
+    monkeypatch.setattr(_wizards, "_do_ingest_stub", stub)
+    monkeypatch.setattr(_wizards, "get_engine", MagicMock(side_effect=AssertionError("No writes")))
+
+    @click.command()
+    def wizard():
+        asyncio.run(_wizards._resolve_ingest_failed(1, {"task": {"data": data}, "video": None}))
+
+    result = CliRunner().invoke(wizard, input="2\nq\n")
+    assert result.exit_code == 0 and "Correct the classification first" in " ".join(
+        result.output.split()
+    )
+    stub.assert_not_called()
+    lines = []
+    _render_ingest_failed_section(lines, data, None, {"llm_enriched_at": None}, 1)
+    assert "Recommendation: " + action in "\n".join(lines)
+    assert "to insert stub" not in "\n".join(lines)
+
+
+@pytest.mark.parametrize("action", ["match", "review", "stub", "exclude", "http429"])
+async def test_enrich_saves_all_feedback_outcomes_without_pipeline_writes(
+    settings, tdb, respx_mock, monkeypatch, action
+):
+    import importlib
+
+    cli = importlib.import_module("lotad.cli.tasks.enrich")
+    extracted = extraction(video_type="preview") if action == "exclude" else extraction()
+    if action == "http429":
+        respx_mock.post(OPENAI_URL).respond(
+            429, json={"error": {"message": "No credits remaining"}}
+        )
+    else:
+        if action == "match":
+            tdb.search_songs.return_value = [SongDetail(id=2, name="蛍狩り")]
+        responses(
+            respx_mock,
+            extracted,
+            Decision(
+                action=action,
+                matches=["song:2"] if action == "match" else [],
+                reason="outcome evidence",
+            ),
+        )
+    task = {
+        "id": 1,
+        "task_type": "INGEST_FAILED",
+        "related_video_id": 2,
+        "data": {"playlist_db_id": 3},
+    }
+    engine = MagicMock()
+    connection = engine.connect.return_value.__enter__.return_value
+    connection.execute.return_value.scalar_one_or_none.return_value = None
+    connection.execute.return_value.mappings.return_value.one_or_none.return_value = {
+        "video_id": "abcdefghijk",
+        "title": "Video",
+        "description": "Description",
+    }
+    merge = MagicMock()
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "get_engine", lambda: engine)
+    monkeypatch.setattr(cli.manager, "get_task", lambda *a: task)
+    monkeypatch.setattr(cli.manager, "merge_task_data", merge)
+    pipeline = MagicMock()
+    pipeline.return_value.__aenter__.return_value.ingest_video = AsyncMock(return_value=True)
+    resolve = MagicMock()
+    monkeypatch.setattr(cli.manager, "resolve_ingest_failed", resolve)
+    monkeypatch.setattr(cli, "IngestPipeline", pipeline)
+    monkeypatch.setattr(cli, "YouTubeClient", lambda *a: None)
+    monkeypatch.setattr(cli.asyncio, "sleep", AsyncMock())
+
+    @asynccontextmanager
+    async def catalog(*a):
+        yield tdb
+
+    monkeypatch.setattr(cli.TouhouDBClient, "from_settings", catalog)
+    if action == "http429":
+        with pytest.raises(click.ClickException, match="No credits remaining"):
+            await _run_enrich(task_id=1, enrich_all=False, dry_run=False, limit=1)
+        merge.assert_not_called()
+        resolve.assert_not_called()
+        pipeline.assert_not_called()
+        return
+    await _run_enrich(task_id=1, enrich_all=False, dry_run=False, limit=1)
+    saved = merge.call_args.args[2]
+    assert saved["llm_match"]["decision"]["action"] == action
+    assert saved["llm_match"]["llm_metadata"]["model"] == "gpt-6-luna"
+    if action == "match":
+        pipeline.assert_called_once()
+        resolve.assert_called_once()
+        assert pipeline.return_value.__aenter__.return_value.ingest_video.await_args.kwargs[
+            "bulk_match"
+        ] == {"abcdefghijk": 2}
+    else:
+        pipeline.assert_not_called()
+        resolve.assert_not_called()
