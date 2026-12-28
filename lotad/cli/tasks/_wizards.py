@@ -300,6 +300,9 @@ async def _resolve_ingest_failed(task_id: int, ctx: dict[str, Any]) -> None:
                     manager.merge_task_data(conn, task_id, {"llm_classification": new_cls})
                 console.print(f"[green]Classification set to {new_vtype}.[/green]")
                 console.print()
+            elif choice == "Q":
+                console.print("[dim]Quit.[/dim]")
+                return
             elif choice == "S":
                 seed = VideoClassification(
                     video_type=VideoType.SINGLE_SONG,
