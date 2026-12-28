@@ -1,0 +1,534 @@
+{
+  "task-1210": [
+    {
+      "query": "The Last Judgement",
+      "mode": "Exact"
+    },
+    {
+      "query": "Last Judgement",
+      "mode": "Exact"
+    },
+    {
+      "entity": "artists",
+      "query": "Hazama"
+    },
+    {
+      "entity": "artists",
+      "query": "Yuutou"
+    },
+    {
+      "query": "",
+      "params": {
+        "artistId[]": 8783,
+        "artistParticipationStatus": "Everything"
+      }
+    }
+  ],
+  "task-312": [
+    {
+      "query": "MyonMyonMyon"
+    },
+    {
+      "query": "Myoisia"
+    }
+  ],
+  "task-70": [
+    {
+      "query": "Scarlet Underworld"
+    },
+    {
+      "entity": "songs",
+      "id": 139484
+    }
+  ],
+  "task-43": [
+    {
+      "query": "永夜芸核"
+    }
+  ],
+  "task-1936": [
+    {
+      "query": "SWEET BLUE ICE",
+      "mode": "Exact"
+    }
+  ],
+  "task-1973": [
+    {
+      "query": "風露に月を"
+    }
+  ],
+  "task-2524": [
+    {
+      "query": "HANA",
+      "mode": "Exact"
+    },
+    {
+      "query": "HANA [FN2 Remix]",
+      "mode": "Exact"
+    }
+  ],
+  "task-6115": [
+    {
+      "query": "電光石火"
+    }
+  ],
+  "task-8596": [
+    {
+      "query": "Bad Apple!!",
+      "mode": "Exact"
+    },
+    {
+      "entity": "artists",
+      "query": "ゆよゆっぺ",
+      "mode": "Exact"
+    },
+    {
+      "pv_id": "sm11364618",
+      "service": "NicoNicoDouga"
+    },
+    {
+      "query": "Bad Apple",
+      "params": {
+        "artistId[]": 1320,
+        "artistParticipationStatus": "Everything"
+      }
+    }
+  ],
+  "task-5241": [
+    {
+      "query": "TRAGEDY",
+      "mode": "Exact"
+    }
+  ],
+  "task-9910": [
+    {
+      "query": "Complete Darkness",
+      "mode": "Exact"
+    },
+    {
+      "entity": "artists",
+      "query": "baba"
+    }
+  ],
+  "task-7490": [
+    {
+      "query": "Idola Deus"
+    },
+    {
+      "query": "イドラデウス"
+    },
+    {
+      "entity": "artists",
+      "query": "Yuutou"
+    },
+    {
+      "query": "",
+      "params": {
+        "artistId[]": 8783,
+        "artistParticipationStatus": "Everything"
+      }
+    }
+  ],
+  "task-9486": [
+    {
+      "query": "Oriental Dark Flight",
+      "mode": "Exact"
+    },
+    {
+      "query": "オリエンタルダークフライト",
+      "mode": "Exact"
+    },
+    {
+      "entity": "artists",
+      "query": "Hazama"
+    },
+    {
+      "query": "",
+      "params": {
+        "artistId[]": 8783,
+        "artistParticipationStatus": "Everything"
+      }
+    }
+  ],
+  "task-9487": [
+    {
+      "query": "Judgement Day"
+    },
+    {
+      "query": "HELLTHRONE"
+    },
+    {
+      "entity": "artists",
+      "query": "Yuutou"
+    },
+    {
+      "query": "",
+      "params": {
+        "artistId[]": 8783,
+        "artistParticipationStatus": "Everything"
+      }
+    }
+  ],
+  "task-2164": [
+    {
+      "query": "天国に一番近い歌",
+      "mode": "Exact"
+    }
+  ],
+  "task-2510": [
+    {
+      "query": "MAZE",
+      "mode": "Exact"
+    },
+    {
+      "entity": "songs",
+      "id": 64993
+    }
+  ],
+  "task-2694": [
+    {
+      "query": "Raison d'etre",
+      "mode": "Exact"
+    }
+  ],
+  "task-998": [
+    {
+      "entity": "albums",
+      "query": "House set of"
+    },
+    {
+      "query": "Night Swing"
+    },
+    {
+      "query": "懐かしき東方の血"
+    },
+    {
+      "query": "NRTK"
+    }
+  ],
+  "task-6328": [
+    {
+      "query": "Beyond Eternal Night"
+    },
+    {
+      "entity": "albums",
+      "query": "Beyond Eternal Night"
+    },
+    {
+      "entity": "artists",
+      "query": "SharKur"
+    },
+    {
+      "query": "",
+      "params": {
+        "artistId[]": 16322,
+        "artistParticipationStatus": "Everything"
+      }
+    }
+  ],
+  "task-3702": [
+    {
+      "query": "ラスボスメドレー"
+    },
+    {
+      "entity": "artists",
+      "query": "show-jow"
+    },
+    {
+      "query": "",
+      "params": {
+        "artistId[]": 5415,
+        "artistParticipationStatus": "Everything"
+      }
+    }
+  ],
+  "task-2157": [
+    {
+      "entity": "albums",
+      "query": "東方白雪",
+      "mode": "Exact"
+    },
+    {
+      "entity": "albums",
+      "id": 28673
+    }
+  ],
+  "task-3353": [
+    {
+      "entity": "albums",
+      "query": "RADIANT DANCEFLOOR",
+      "mode": "Exact"
+    },
+    {
+      "entity": "albums",
+      "id": 429
+    }
+  ],
+  "task-3382": [
+    {
+      "entity": "albums",
+      "query": "ニューサドマゾヒズム",
+      "mode": "Exact"
+    },
+    {
+      "entity": "albums",
+      "id": 4223
+    }
+  ],
+  "task-10744": [
+    {
+      "entity": "albums",
+      "query": "Retro Future Girls",
+      "mode": "Exact"
+    },
+    {
+      "entity": "albums",
+      "id": 3999
+    }
+  ],
+  "task-3033": [
+    {
+      "query": "蛍狩り"
+    },
+    {
+      "entity": "albums",
+      "query": "妖精奇譚"
+    },
+    {
+      "entity": "albums",
+      "id": 396
+    },
+    {
+      "entity": "songs",
+      "id": 4402
+    }
+  ],
+  "task-5343": [
+    {
+      "query": "スターチス",
+      "mode": "Exact"
+    },
+    {
+      "entity": "albums",
+      "query": "此花",
+      "mode": "Exact"
+    },
+    {
+      "entity": "albums",
+      "id": 25253
+    },
+    {
+      "entity": "songs",
+      "id": 153403
+    }
+  ],
+  "task-12377": [
+    {
+      "query": "Ghostly Eyes",
+      "mode": "Exact"
+    },
+    {
+      "entity": "albums",
+      "query": "NITE VERSIONS",
+      "mode": "Exact"
+    },
+    {
+      "entity": "albums",
+      "id": 837
+    },
+    {
+      "entity": "songs",
+      "id": 8417
+    }
+  ],
+  "task-5992": [
+    {
+      "query": "무위자연"
+    },
+    {
+      "query": "無爲自然"
+    },
+    {
+      "entity": "artists",
+      "query": "on_OTL"
+    }
+  ],
+  "task-6159": [
+    {
+      "query": "LIGHT OF DESIRE [DJ Command Remix]",
+      "mode": "Exact"
+    }
+  ],
+  "task-12619": [
+    {
+      "query": "今を愛せるよ",
+      "mode": "Exact"
+    },
+    {
+      "query": "현재를 사랑하자"
+    },
+    {
+      "entity": "artists",
+      "query": "은하루"
+    }
+  ],
+  "task-73": [
+    {
+      "query": "時の止まった世界",
+      "mode": "Exact"
+    },
+    {
+      "entity": "artists",
+      "query": "楽園巫女"
+    }
+  ],
+  "task-3103": [
+    {
+      "query": "廻",
+      "mode": "Exact"
+    },
+    {
+      "entity": "albums",
+      "query": "東方ドライブ2"
+    }
+  ],
+  "task-6078": [
+    {
+      "entity": "albums",
+      "query": "Lost in Past",
+      "mode": "Exact"
+    },
+    {
+      "entity": "albums",
+      "id": 28131
+    }
+  ],
+  "task-5514": [
+    {
+      "query": "천공에 있는 꽃의 도시"
+    },
+    {
+      "entity": "artists",
+      "query": "Donghyun"
+    }
+  ],
+  "task-3185": [
+    {
+      "query": "On Seeking U"
+    },
+    {
+      "entity": "artists",
+      "query": "RD-Sounds",
+      "mode": "Exact"
+    },
+    {
+      "query": "Seeking U"
+    }
+  ],
+  "task-5021": [
+    {
+      "query": "らぶ! ライブラリー"
+    },
+    {
+      "query": "Love Library"
+    },
+    {
+      "entity": "albums",
+      "query": "らぶ"
+    },
+    {
+      "query": "ライブラリ"
+    },
+    {
+      "query": "らぶ！"
+    },
+    {
+      "query": "Love! Library"
+    }
+  ],
+  "task-7101": [
+    {
+      "query": "Astrofantasia"
+    },
+    {
+      "query": "Morbid Curiosity"
+    },
+    {
+      "entity": "artists",
+      "query": "Ümbra"
+    },
+    {
+      "entity": "artists",
+      "query": "Umbra"
+    },
+    {
+      "entity": "artists",
+      "query": "umbrakinetic"
+    },
+    {
+      "query": "Astrofantasia",
+      "mode": "Exact"
+    }
+  ],
+  "task-9301": [
+    {
+      "query": "Trust me",
+      "mode": "Exact"
+    },
+    {
+      "query": "Trust me !"
+    },
+    {
+      "entity": "albums",
+      "query": "AGGRESSIVE CHRONICLE",
+      "mode": "Exact"
+    },
+    {
+      "entity": "songs",
+      "id": 91280
+    }
+  ],
+  "task-5051": [
+    {
+      "query": "KAGED In"
+    },
+    {
+      "query": "Ruins of Vina"
+    },
+    {
+      "entity": "artists",
+      "query": "Wookywok"
+    },
+    {
+      "query": "",
+      "params": {
+        "artistId[]": 20056,
+        "artistParticipationStatus": "Everything"
+      }
+    }
+  ],
+  "task-8669": [
+    {
+      "query": "Dolls in the shadow",
+      "mode": "Exact"
+    }
+  ],
+  "task-2337": [
+    {
+      "query": "Bravely",
+      "mode": "Exact"
+    }
+  ],
+  "task-2619": [
+    {
+      "query": "Puella☆serenus",
+      "mode": "Exact"
+    }
+  ],
+  "task-3036": [
+    {
+      "query": "厄神様のカップルダンス",
+      "mode": "Exact"
+    }
+  ]
+}

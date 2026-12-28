@@ -47,6 +47,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+benchmark = ["matplotlib>=3.9"]
 dev = [
     "pytest>=8.2",
     "pytest-asyncio>=0.23",

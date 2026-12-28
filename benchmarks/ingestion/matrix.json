@@ -1,0 +1,21 @@
+{
+  "version": "2026-12-05-v1",
+  "prices_as_of": "2026-12-05",
+  "source_urls": [
+    "https://platform.claude.com/docs/en/about-claude/pricing",
+    "https://platform.claude.com/docs/en/build-with-claude/effort",
+    "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+    "https://developers.openai.com/api/docs/models/gpt-6-luna",
+    "https://developers.openai.com/api/docs/guides/prompt-caching"
+  ],
+  "models": [
+    {"name":"sonnet-4.6", "provider":"anthropic", "model":"claude-sonnet-4-6", "efforts":["high"], "thinking":"disabled", "baseline":true, "prices":{"input":3,"output":15,"cache_read":0.3,"cache_write":3.75}, "notes":"Controlled rerun. Archived task results have no model/usage metadata and are not an equivalent scored baseline."},
+    {"name":"sonnet-5.5", "provider":"anthropic", "model":"claude-sonnet-5-5", "efforts":["low","medium"], "thinking":"between_tools", "prices":{"input":2,"output":10,"cache_read":0.1,"cache_write":2.5}, "notes":"Provider requires between_tools instead of disabled. Each stage is a fresh request without tools: no between-tool reasoning loop."},
+    {"name":"haiku-5.5", "provider":"anthropic", "model":"claude-haiku-5-5", "efforts":["low","medium"], "thinking":"disabled", "prices":{"input":0.1,"output":0.5,"cache_read":0.01,"cache_write":0.125}, "notes":"Prices apply at <=100k input tokens; runner rejects larger requests conservatively."},
+    {"name":"luna", "provider":"openai", "model":"gpt-6-luna", "efforts":["none"], "thinking":"disabled", "prices":{"input":0.1,"output":0.5,"cache_read":0.01,"cache_write":0.125}, "notes":"Thinking off requires none. Change thinking to reasoning and efforts to low/medium to run a reasoning sweep instead."}
+  ],
+  "prompts":["legacy_corrected","simplified"],
+  "feedback":[false,true],
+  "max_output_tokens":4096,
+  "cache":true
+}
