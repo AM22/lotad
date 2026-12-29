@@ -782,3 +782,226 @@ async def test_repairs_can_be_disabled(settings, tdb, respx_mock):
     payload = json.loads(route.calls[1].request.content)
     assert "corrections" not in payload["text"]["format"]["schema"]["properties"]
     assert result.llm_metadata["metadata_repair"] == {"enabled": False}
+
+
+def artist_request(names=None, **changes):
+    item = {
+        "type": "function_call",
+        "call_id": "artists-1",
+        "name": "lookup_artist_identities",
+        "arguments": json.dumps({"names": names or ["Like a rabbit"]}),
+    }
+    item.update(changes)
+    return completion(extraction(), output=[item])
+
+
+async def test_artist_context_supports_repair_and_survives_final_retrieval(
+    settings, tdb, respx_mock
+):
+    from lotad.ingestion.touhoudb_models import ArtistDetail
+
+    async def search(name, **kwargs):
+        if kwargs.get("max_attempts") == 1:
+            return [
+                ArtistDetail(
+                    id=9, name="Like a rabbit", artistType="Circle", additionalNames="Alias"
+                )
+            ]
+        return []
+
+    tdb.search_artists.side_effect = search
+    tdb.search_songs.side_effect = [[], [SongDetail(id=44, name="Song")]]
+    patch = corrected_decision("song_title", "Song")
+    patch.corrections.extend(corrected_decision("circle_name", "Like a rabbit").corrections)
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(
+                200, json=completion(extraction(song_title="Like a rabbit", circle_name="Song"))
+            ),
+            httpx.Response(200, json=artist_request()),
+            httpx.Response(200, json=completion(patch)),
+            httpx.Response(
+                200,
+                json=completion(
+                    Decision(action="match", matches=["song:44"], reason="Title and circle agree")
+                ),
+            ),
+        ]
+    )
+    result = await find(FeedbackExtractor(settings, tdb))
+    context = result.llm_metadata["artist_context"]
+    assert context["requested"] and context["results"][0]["status"] == "found"
+    assert context["results"][0]["artists"][0]["artist_type"] == "Circle"
+    assert result.classification.circle_name == "Like a rabbit" and _can_auto_ingest(result)
+    payloads = [json.loads(call.request.content) for call in route.calls]
+    assert payloads[1]["tools"][0]["name"] == "lookup_artist_identities"
+    assert payloads[2]["tool_choice"] == "none"
+    assert payloads[2]["input"][-1]["call_id"] == "artists-1"
+    assert json.loads(payloads[3]["input"][1]["content"])["artist_lookups"] == context["results"]
+    assert "tools" not in payloads[3]
+    assert [
+        c.kwargs for c in tdb.search_artists.await_args_list if c.kwargs.get("max_attempts")
+    ] == [{"max_results": 3, "max_attempts": 1}]
+
+
+@pytest.mark.parametrize("failure", ["empty", "http", "timeout", "circuit", "invalid"])
+async def test_artist_lookup_failure_is_explicit_to_model_and_task(
+    settings, tdb, respx_mock, monkeypatch, failure
+):
+    from lotad.ingestion.http_client import CircuitBreakerOpen
+
+    if failure == "http":
+        response = httpx.Response(
+            429, request=httpx.Request("GET", "https://touhoudb.com/api/artists")
+        )
+        tdb.search_artists.side_effect = httpx.HTTPStatusError(
+            "rate limited", request=response.request, response=response
+        )
+    elif failure == "timeout":
+
+        async def slow(*args, **kwargs):
+            await asyncio.sleep(10)
+
+        tdb.search_artists.side_effect = slow
+        monkeypatch.setattr("lotad.agents.entity_context.ARTIST_LOOKUP_TIMEOUT", 0.001)
+    elif failure == "circuit":
+        tdb.search_artists.side_effect = CircuitBreakerOpen("unavailable")
+    elif failure == "invalid":
+        tdb.search_artists.side_effect = ValueError("malformed response")
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extraction(arranger_names=[]))),
+            httpx.Response(200, json=artist_request()),
+            httpx.Response(
+                200, json=completion(Decision(action="review", reason="Uncertain identity"))
+            ),
+        ]
+    )
+    result = await find(FeedbackExtractor(settings, tdb))
+    supplied = json.loads(json.loads(route.calls[2].request.content)["input"][-1]["output"])[
+        "results"
+    ][0]
+    assert supplied == result.llm_metadata["artist_context"]["results"][0]
+    tdb.search_artists.assert_awaited_once_with("Like a rabbit", max_results=3, max_attempts=1)
+    if failure == "empty":
+        assert supplied["status"] == "not_found" and supplied["artists"] == []
+    else:
+        assert supplied["status"] == "unavailable" and "artists" not in supplied
+        assert supplied["error"]
+    assert result.decision.action == "review"
+    lines = []
+    _render_ingest_failed_section(lines, _enrichment_data(result), None, {}, 1)
+    assert supplied["status"] in "\n".join(lines)
+
+
+@pytest.mark.parametrize("kind", ["too_many", "wrong_tool", "missing_id", "repeated"])
+async def test_artist_tool_budget_and_arguments_are_enforced(settings, tdb, respx_mock, kind):
+    first = artist_request()
+    if kind == "too_many":
+        first = artist_request(["A", "B", "C"])
+    elif kind == "wrong_tool":
+        first = artist_request(name="run_sql")
+    elif kind == "missing_id":
+        first = artist_request(call_id="")
+    respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extraction(arranger_names=[]))),
+            httpx.Response(200, json=first),
+            httpx.Response(200, json=artist_request()),
+        ]
+    )
+    with pytest.raises(MetadataProviderError):
+        await find(FeedbackExtractor(settings, tdb))
+    assert tdb.search_artists.await_count == (1 if kind == "repeated" else 0)
+
+
+async def test_artist_lookup_can_be_disabled_and_names_are_not_stripped(settings, tdb, respx_mock):
+    settings.ingestion_artist_lookup = False
+    route = responses(
+        respx_mock,
+        extraction(arranger_names=[], circle_name="(Named) Circle"),
+        Decision(action="review", reason="Unclear"),
+    )
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert "tools" not in json.loads(route.calls[1].request.content)
+    assert result.llm_metadata["artist_context"]["offered"] is False
+    tdb.search_artists.assert_awaited_once_with("(Named) Circle", max_results=3)
+
+
+@pytest.mark.parametrize("status", [429, 503])
+async def test_optional_artist_search_uses_one_http_attempt(settings, status):
+    from lotad.agents.entity_context import artist_context
+    from lotad.ingestion.touhoudb_client import TouhouDBClient
+
+    attempts = []
+
+    def respond(request):
+        attempts.append(request)
+        assert "max_attempts" not in request.url.params
+        return httpx.Response(status)
+
+    tdb = TouhouDBClient(settings)
+    async with httpx.AsyncClient(
+        base_url="https://touhoudb.com/api", transport=httpx.MockTransport(respond)
+    ) as http:
+        tdb._http = http
+        result = await artist_context(tdb, "Baba")
+    assert len(attempts) == 1
+    assert result["status"] == "unavailable" and result["http_status"] == status
+
+
+async def test_comments_lookup_and_repair_share_evidence_without_saving_reasoning(
+    settings, tdb, respx_mock
+):
+    from lotad.ingestion.touhoudb_models import ArtistDetail
+
+    settings.openai_reasoning_effort = "low"
+    youtube = SimpleNamespace(get_video_comments=MagicMock(return_value=["Original: KAGE"]))
+
+    async def artists(name, **kwargs):
+        return (
+            [ArtistDetail(id=8, name=name, artistType="Producer")]
+            if kwargs.get("max_attempts")
+            else []
+        )
+
+    tdb.search_artists.side_effect = artists
+    lookup = artist_request(["Wookywok", "Wookywok"])
+    lookup["output"].insert(0, {"type": "reasoning", "encrypted_content": "opaque-reasoning"})
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=comment_request()),
+            httpx.Response(
+                200, json=completion(extraction(arranger_names=[], original_song_names=["KAGE"]))
+            ),
+            httpx.Response(200, json=lookup),
+            httpx.Response(
+                200, json=completion(corrected_decision("arranger_names", ["Wookywok"]))
+            ),
+            httpx.Response(
+                200,
+                json=completion(
+                    Decision(action="stub", reason="Music authorship and source credited")
+                ),
+            ),
+        ]
+    )
+    result = await find(FeedbackExtractor(settings, tdb, youtube_client=youtube))
+    payloads = [json.loads(call.request.content) for call in route.calls]
+    assert payloads[2]["include"] == ["reasoning.encrypted_content"]
+    assert any(i.get("type") == "reasoning" for i in payloads[3]["input"])
+    final = json.loads(payloads[4]["input"][1]["content"])
+    assert final["video"]["comments"] == ["Original: KAGE"]
+    assert final["artist_lookups"][0]["status"] == "found"
+    assert final["extraction"]["arranger_names"] == ["Wookywok"]
+    assert len(result.llm_metadata["stages"]) == 5
+    assert "opaque-reasoning" not in result.model_dump_json()
+    assert sum(c.kwargs.get("max_attempts") == 1 for c in tdb.search_artists.await_args_list) == 1
+    assert result.decision.action == "stub" and not _can_auto_ingest(result)
+
+
+async def test_unchanged_correction_does_not_add_a_model_call(settings, tdb, respx_mock):
+    route = responses(respx_mock, extraction(), corrected_decision("song_title", "蛍狩り"))
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert route.call_count == 2
+    assert result.llm_metadata["metadata_repair"]["status"] == "no_change"

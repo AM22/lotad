@@ -129,6 +129,11 @@ def _render_ingest_failed_section(
             )
             context = metadata.get("comment_context") or {}
             repair = metadata.get("metadata_repair") or {}
+            for lookup in (metadata.get("artist_context") or {}).get("results", []):
+                lines.append(
+                    f"  Artist lookup: {escape(str(lookup.get('query', '?')))} — "
+                    f"{escape(str(lookup.get('status', '?')))}"
+                )
             if repair.get("status"):
                 lines.append(
                     f"  Metadata repair: {escape(str(repair['status']))} "

@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     ingestion_prompt_cache: bool = True
     ingestion_fetch_comments: bool = True
     ingestion_feedback_repairs: bool = True
+    ingestion_artist_lookup: bool = True
     ingestion_extraction_prompt_path: Path | None = None
     ingestion_feedback_prompt_path: Path | None = None
     anthropic_model: str = Field(
