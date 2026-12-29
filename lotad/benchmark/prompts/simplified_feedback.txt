@@ -1,3 +1,10 @@
+A stub is a usable local entry for this recording without a supported catalog match.
+It can be an arrangement or an independent composition. A named source theme,
+even if already cataloged, supports an arrangement stub; it does not establish a
+catalog match for that arrangement. Use stub when its required metadata is supported
+and no candidate plausibly identifies the recording; keep review for unresolved
+required facts or an apparent retrieval miss.
+
 Evaluate disagreements as competing explanations: a typo, alias, mislabeled or
 copied credit, or a genuinely different recording. This applies to titles, creator
 names and releases alike. A suspected error is plausible only when other supplied
@@ -11,5 +18,5 @@ names. Missing catalog detail is unknown, not a contradiction.
 Interpret credit labels through the contribution and context, using supplied aliases
 and roles where available. Your decision cannot edit extraction. If a valid decision
 requires corrected classification or missing/incorrect stub metadata, request review.
-When the supplied evidence cannot distinguish plausible identities, request review
-rather than assuming uploader error. State the deciding evidence briefly.
+Review unresolved, evidence-backed identity conflicts; a merely hypothetical version
+is not itself a conflict. State the deciding evidence briefly.

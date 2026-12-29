@@ -7,10 +7,11 @@ placement alone. Prefer explicit track credits over decorative or translated vid
 titles. Retain the complete supplied song title and version labels, not an
 accompanying translation. Do not invent native spellings.
 
-Assign circle, arranger, vocalist and lyricist credits to this recording. Album-wide
-or visual credits alone do not establish musical authorship. First-person music
-authorship or explicit self-made-arrangement wording can support the uploader as
-creator; a generic Touhou-arrange tag cannot. Interpret credit labels by the
+Retain supported release-level album and circle credits even when the track is
+unidentified. Assign arranger, vocalist and lyricist credits to the recording;
+album-wide personnel and visual credits alone do not establish those roles.
+First-person music authorship or explicit self-made-arrangement wording can support
+the uploader as creator; a generic Touhou-arrange tag cannot. Interpret credit labels by the
 contribution described.
 Distinguish creating this recording's music from composing its source, performing
 it or making visuals. Ambiguous contributor credits do not establish authorship.

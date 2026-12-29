@@ -29,6 +29,16 @@ def test_old_condition_preserves_original_prompts():
         feedback_prompt_text("feedback")
 
 
+def test_winning_simplified_v2_preserves_both_stages():
+    # The winning b979524 condition differs from the first experiment's simplified_old.
+    assert hashlib.sha256(prompt_text("simplified_v2").encode()).hexdigest() == (
+        "b2462cee17e820fdad6cb20566c182e75a11d53d79074c340b040ab83d28848a"
+    )
+    assert hashlib.sha256(feedback_prompt_text("simplified_v2").encode()).hexdigest() == (
+        "afe06c12361b25febc1088a1ea808f0dd0974ee3ca6e8f84584a5b54d3ef8ace"
+    )
+
+
 def test_comparison_matrix_preserves_model_settings_and_cli_selects_both_prompts(
     monkeypatch, capsys
 ):
@@ -48,11 +58,38 @@ def test_comparison_matrix_preserves_model_settings_and_cli_selects_both_prompts
     assert {v.split("/")[2] for v in plan["variant_ids"]} == {"simplified_old", "simplified"}
 
 
+def test_luna_refinement_matrix_and_new_only_plan(monkeypatch, capsys):
+    path = Path("benchmarks/ingestion/matrix-luna-refinement.json")
+    original = Matrix.model_validate_json(Path("benchmarks/ingestion/matrix.json").read_text())
+    comparison = Matrix.model_validate_json(path.read_text())
+    assert comparison.models == [m for m in original.models if m.name == "luna"]
+    assert comparison.model_dump(exclude={"version", "prompts", "models"}) == (
+        original.model_dump(exclude={"version", "prompts", "models"})
+    )
+    assert comparison.prompts == ["simplified_v2", "simplified"]
+    for extra, expected_prompts in [
+        ([], set(comparison.prompts)),
+        (["--prompt", "simplified"], {"simplified"}),
+    ]:
+        monkeypatch.setattr(sys, "argv", ["benchmark", "plan", "--matrix", str(path), *extra])
+        main()
+        plan = json.loads(capsys.readouterr().out)
+        assert plan["variants"] == len(expected_prompts) * 2
+        assert (
+            plan["extraction_calls"]
+            == plan["feedback_calls_max"]
+            == (plan["cases"] * len(expected_prompts))
+        )
+        assert {v.split("/")[2] for v in plan["variant_ids"]} == expected_prompts
+        assert all(v.startswith("luna/none/") for v in plan["variant_ids"])
+
+
 @pytest.mark.parametrize("provider", ["anthropic", "openai"])
+@pytest.mark.parametrize("baseline", ["simplified_old", "simplified_v2"])
 async def test_each_condition_routes_and_hashes_actual_prompts_without_extra_calls(
-    provider, dataset, matrix, tmp_path, monkeypatch, respx_mock
+    provider, baseline, dataset, matrix, tmp_path, monkeypatch, respx_mock
 ):
-    matrix.prompts = ["simplified_old", "simplified"]
+    matrix.prompts = [baseline, "simplified"]
     model = matrix.models[0]
     model.provider = provider
     if provider == "openai":
@@ -100,8 +137,12 @@ async def test_each_condition_routes_and_hashes_actual_prompts_without_extra_cal
     result = await run(dataset, matrix, variants(matrix), tmp_path, 1)
     assert result["completed_results"] == result["unique_calls"] == 4
     assert seen == [
-        ("extraction", prompt_text("simplified_old")),
-        ("feedback", prompt_text("feedback")),
+        ("extraction", prompt_text(baseline)),
+        (
+            "feedback",
+            prompt_text("feedback")
+            + ("\n" + prompt_text("simplified_v2_feedback") if baseline == "simplified_v2" else ""),
+        ),
         ("extraction", prompt_text("simplified")),
         ("feedback", prompt_text("feedback") + "\n" + prompt_text("simplified_feedback")),
     ]

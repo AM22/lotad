@@ -119,6 +119,30 @@ available for offline reporting. Source evidence, candidate pools, labels and
 scoring are unchanged. These hypotheses came from reviewing this corpus, so a
 score improvement here needs confirmation on fresh held-out examples.
 
+### Luna refinement against the current winner
+
+`simplified_v2.txt` and `simplified_v2_feedback.txt` freeze the winning prompt
+condition at commit `b979524`, including the exact effective feedback instructions.
+This is a different control from `simplified_old`, which preserves the original
+experiment's shorter prompt. `simplified` remains the name of the current revision.
+
+The new revision retains supported release-level album/circle credits when the
+individual track is unknown. Its matching addendum defines a stub as a local entry
+for this recording, including arrangements of cataloged sources, while retaining
+review for missing required evidence or apparent retrieval misses. It distinguishes
+evidence-backed identity conflicts from merely hypothetical versions. Originality
+requirements, uploader-attribution rules, decision-only feedback and grading remain
+unchanged. The fixed rules comparator is also unchanged; it can match a source
+recording on title/duration without checking the extracted arranger.
+
+`matrix-luna-refinement.json` selects only Luna at effort `none`, with the same
+provider settings, and compares `simplified_v2` against `simplified` using both
+rules and feedback. A fresh paired run has four configurations. Reusing the
+completed winner and running only the revised prompt needs two configurations:
+44 extraction and up to 44 feedback calls for the full 44-case corpus. Saved
+results still call the winner `simplified`; combined reports distinguish runs by
+directory prefix. Effective prompt hashes identify the actual revision.
+
 ## Ground truth and grading
 
 Each case's `labels` is its answer key. New cases start provisional; reviewed
