@@ -132,5 +132,13 @@ def explorer(
     encoded = (
         encoded.replace("&", "\\u0026").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     )
-    template = files("lotad.benchmark").joinpath("templates", "explorer.html").read_text()
-    output.write_text(template.replace("__BENCHMARK_DATA__", encoded))
+    template = (
+        files("lotad.benchmark").joinpath("templates", "explorer.html").read_text(encoding="utf-8")
+    )
+    sorting = (
+        files("lotad.benchmark").joinpath("templates", "sortable.js").read_text(encoding="utf-8")
+    )
+    output.write_text(
+        template.replace("__TABLE_SORTING__", sorting).replace("__BENCHMARK_DATA__", encoded),
+        encoding="utf-8",
+    )

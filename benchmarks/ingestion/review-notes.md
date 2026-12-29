@@ -24,7 +24,7 @@ Additional public catalog GET evidence is in `review-catalog-evidence.json`.
 | 9910 COMPLETE DARKNESS | Song 193087 is correct. Maswaki is arranger; baba seimajo is visual artist. Catalog Default roles and a correct PV link do not establish every credit. Because the description's “Artist” role is ambiguous, extraction accepts Maswaki or an unknown arranger, but never baba. |
 | 9487 HELLTHRONE REPRISE | User identifies Fate of Sixty Years from the video image. Retain that reference fact; expect review from text alone, which does not supply the named source. |
 | 998 Eientewi Set | Approved as a custom composite. Preserve the 26 recordings actually listed in the video, in that order. Do not add omitted album material. The saved 27-track release includes main and guest discs; this does not override the video list. |
-| 6328 Beyond Eternal Night | Lunarians, Dawn, Person of Hourai and Ending are section labels, not extra original-song names. Do not grade 23 sections as 23 independent recordings. Reject these labels as additional originals. Earlier エクステンドアッシュ ～ 蓬莱人 remains valid; Ending's actual Theme of Eastern Story source is reference-only. Recording-boundary uncertainty still warrants review. |
+| 6328 Beyond Eternal Night | Lunarians, Dawn, Person of Hourai and Ending label sections, not necessarily independent recordings. Reject Lunarians, Dawn and Ending as original-song names. Follow-up review removes Person of Hourai from the banlist because it can also name the valid earlier エクステンドアッシュ ～ 蓬莱人 source. Ending's actual Theme of Eastern Story source is reference-only. Recording-boundary uncertainty still warrants review. |
 | 3702 Final-boss medley | User confirms one medley. Base description lacks named originals. Three supplied comments identify source themes in a separate input condition; approximate section timestamps are not exact timing targets or separate recordings. Creator attribution is still absent in the supplied text, so review remains expected. |
 | 2157 東方白雪 promo | A talking introduction is followed around 2:30 by 幻想時計, song 175843. Not an XFD or the complete album. The description/website cannot establish this identity. Expect review; keep the observed song/title/start time in ungraded reference facts. Classification is ungraded for text-only input. |
 | 3033 蛍狩り | Require the Japanese release title, supplied in the upload title, rather than the Korean uploader translation. Escarmew alone is the track arranger; the long credit list is album-wide. |
@@ -45,6 +45,19 @@ limited, that limitation remains visible rather than masquerading as fresh video
 verification.
 
 ## Input conditions and scoring
+
+The follow-up results review confirmed the existing catalog IDs for task 70
+(`song:139484`) and task 8596 (`song:45760`, referred to as task 85 in the notes).
+Both already have catalog outcome `match`; their correct IDs are absent from the
+saved candidate pools, so the fixed-pool expected action is `review`. They were
+not deliberately removed as adversarial examples. Capture used archived candidates
+and small searches based on historical extraction. In task 70 that historical
+query was the circle, Like a rabbit; in task 3033 it was the Korean translation.
+
+The Person of Hourai change above affects labels only and can be applied to saved
+outputs by offline regrading. All video inputs and candidate pools retain the
+same evidence hash. Task 9487 still retains Fate of Sixty Years in reference facts
+without requiring that visual-only fact from text-only inputs.
 
 `reference_facts` preserves reviewer-known facts without making them extraction
 targets or model inputs. `input_limits` explains why some fields remain unknown or
