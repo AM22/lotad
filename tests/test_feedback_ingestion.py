@@ -49,6 +49,7 @@ def tdb():
         search_artists=AsyncMock(return_value=[]),
         search_songs=AsyncMock(return_value=[]),
         search_albums=AsyncMock(return_value=[]),
+        get_album=AsyncMock(),
     )
 
 
@@ -93,6 +94,44 @@ def responses(respx_mock, extracted, decision):
             httpx.Response(200, json=completion(decision)),
         ]
     )
+
+
+@pytest.mark.parametrize("kind", ["single_song", "composite_tracks", "unknown"])
+async def test_album_retrieval_does_not_require_album_classification(settings, tdb, kind):
+    from lotad.agents.metadata_contracts import Video
+
+    tdb.search_albums.return_value = [AlbumDetail(id=1, name="An EP")]
+    tdb.get_album.return_value = AlbumDetail(id=2, name="Linked release")
+    candidate, _, searches = await FeedbackExtractor(settings, tdb)._candidates(
+        extraction(video_type=kind, album_title="An EP", tracks=[{"title": "A track"}]),
+        None,
+        Video(video_id="", title="Upload", description="https://touhoudb.com/Al/2"),
+    )
+    assert {c.id for c in candidate if c.entity_type == "album"} == {1, 2}
+    tdb.get_album.assert_awaited_once_with(2)
+    tdb.search_albums.assert_awaited_once_with("An EP", artist_id=None, max_results=5)
+    assert any(s.get("linked_id") == 2 for s in searches)
+
+
+@pytest.mark.parametrize("status", [404, 503])
+async def test_album_link_failure_is_not_silently_an_empty_pool(settings, tdb, status):
+    from lotad.agents.metadata_contracts import Video
+
+    response = httpx.Response(
+        status, request=httpx.Request("GET", "https://touhoudb.com/api/albums/2")
+    )
+    tdb.get_album.side_effect = httpx.HTTPStatusError(
+        "failed", request=response.request, response=response
+    )
+    call = FeedbackExtractor(settings, tdb)._candidates(
+        extraction(), None, Video(video_id="", title="https://touhoudb.com/Al/2")
+    )
+    if status == 503:
+        with pytest.raises(httpx.HTTPStatusError):
+            await call
+    else:
+        _, _, searches = await call
+        assert searches[0]["status"] == "not_found"
 
 
 async def find(extractor):

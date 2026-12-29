@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 OPENAI_URL = "https://api.openai.com/v1/responses"
 Output = TypeVar("Output", bound=BaseModel)
 COMMENT_TIMEOUT_SECONDS = 15.0
+ALBUM_LINK = re.compile(r"https?://(?:www\.)?touhoudb\.com/Al/([1-9]\d*)\b", re.IGNORECASE)
 COMMENT_TOOL = {
     "type": "function",
     "name": "request_more_context",
@@ -316,19 +317,37 @@ class FeedbackExtractor(LLMExtractor):
         return ids
 
     async def _candidates(
-        self, extracted: Extraction, conn: Connection | None
+        self, extracted: Extraction, conn: Connection | None, video: Video | None = None
     ) -> tuple[list[Candidate], dict[str, SongDetail | AlbumDetail], list[dict[str, Any]]]:
         details: dict[str, SongDetail | AlbumDetail] = {}
         searches: list[dict[str, Any]] = []
-        if extracted.video_type in {"preview", "unknown"}:
+        if extracted.video_type == "preview":
             return [], details, searches
         filters = await self._artist_filters(extracted, conn)
-        if extracted.video_type == "full_album":
-            queries = [("album", extracted.album_title)]
-        elif extracted.video_type == "composite_tracks":
+        if extracted.video_type == "composite_tracks":
             queries = [("song", t.title) for t in extracted.tracks]
-        else:
+        elif extracted.video_type == "single_song":
             queries = [("song", extracted.song_title)]
+        else:
+            queries = []
+        # Classification is a hypothesis, not a gate on finding the identified release.
+        if extracted.album_title:
+            queries.append(("album", extracted.album_title))
+        if video:
+            album_ids = dict.fromkeys(ALBUM_LINK.findall(video.title + "\n" + video.description))
+            for raw_id in list(album_ids)[:3]:
+                album_id = int(raw_id)
+                try:
+                    album = await self._tdb.get_album(album_id)
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code != 404:
+                        raise
+                    searches.append(
+                        {"entity": "album", "linked_id": album_id, "status": "not_found"}
+                    )
+                    continue
+                details[f"album:{album.id}"] = album
+                searches.append({"entity": "album", "linked_id": album_id, "ids": [album.id]})
         for entity, title in dict.fromkeys(queries):
             query = _normalize_search_title(title or "")
             if not query:
@@ -389,7 +408,7 @@ class FeedbackExtractor(LLMExtractor):
             extracted, extraction_stages, comment_context = await self._extract(
                 client, extraction_prompt, video
             )
-            candidates, details, searches = await self._candidates(extracted, conn)
+            candidates, details, searches = await self._candidates(extracted, conn, video)
             decision, decision_meta = await self._call(
                 client,
                 "feedback",
