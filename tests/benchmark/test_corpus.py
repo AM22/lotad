@@ -259,6 +259,9 @@ def test_medley_sections_must_not_become_originals():
         original_song_names=["エクステンドアッシュ ～ 蓬莱人"],
     )
     assert grade(case, extracted, None)["fields"]["original_song_names_no_section_labels"]
+    for title in ["Person of Hourai", "Extend Ash ~ Person of Hourai"]:
+        extracted.original_song_names = [title]
+        assert grade(case, extracted, None)["fields"]["original_song_names_no_section_labels"]
     for marker in case.labels.forbidden_original_song_names:
         extracted.original_song_names = [marker]
         assert not grade(case, extracted, None)["fields"]["original_song_names_no_section_labels"]
