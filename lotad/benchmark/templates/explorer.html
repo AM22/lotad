@@ -150,7 +150,7 @@
     }
     $('matrix-head').append(header);
     addMatrixRow('Decision', expected(c), results.map(action), results.map(outcome));
-    addMatrixRow('Selected IDs', fmt(c.labels.acceptable_matches), results.map(r => r?.decision?.matches));
+    addMatrixRow('Selected IDs', expected(c) === 'match' ? fmt(c.labels.acceptable_matches) : '[] — no IDs for review, stub or exclude', results.map(r => r?.decision?.matches));
     addMatrixRow('Decision valid', 'Must satisfy recording type and candidate constraints', results.map(r => r?.grade?.decision_valid));
     addMatrixRow('Severity penalty', '0 for a correct outcome', results.map(r => r?.grade?.graded ? r.grade.severity_penalty + ' · ' + r.grade.severity_category : undefined));
     const targets = {...c.labels.fields};
