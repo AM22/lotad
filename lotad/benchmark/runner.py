@@ -185,7 +185,8 @@ async def run(
                     )
                     for p in [
                         *Path(__file__).parent.glob("*.py"),
-                        *Path(__file__).parents[1].joinpath("agents").glob("metadata_*.py"),
+                        *Path(__file__).parents[1].joinpath("agents").glob("shared_*.py"),
+                        Path(__file__).parents[1] / "agents" / "openai_api.py",
                     ]
                 }
             ),

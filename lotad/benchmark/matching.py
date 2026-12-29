@@ -6,8 +6,8 @@ import difflib
 import unicodedata
 from typing import Any
 
-from lotad.agents.metadata_contracts import stub_ready as stub_ready
-from lotad.agents.metadata_contracts import validate_selection
+from lotad.agents.shared_contracts import stub_ready as stub_ready
+from lotad.agents.shared_contracts import validate_selection
 from lotad.benchmark.models import (
     Candidate,
     Case,

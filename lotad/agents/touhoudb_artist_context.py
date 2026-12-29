@@ -8,7 +8,7 @@ from typing import Annotated, Any
 import httpx
 from pydantic import Field, ValidationError
 
-from lotad.agents.metadata_contracts import Record, strict_schema
+from lotad.agents.shared_contracts import Record, strict_schema
 from lotad.ingestion.http_client import CircuitBreakerOpen
 from lotad.ingestion.touhoudb_client import TouhouDBClient
 

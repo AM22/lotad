@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from lotad.agents.metadata_api import build_openai_request
+from lotad.agents.openai_api import build_openai_request
 from lotad.benchmark.models import ModelSpec, Usage, strict_schema
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"

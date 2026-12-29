@@ -7,47 +7,50 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from lotad.agents.entity_context import ARTIST_GUIDANCE, ARTIST_TOOL, ArtistLookup, artist_context
-from lotad.agents.feedback_repairs import (
+from lotad.agents.openai_api import build_openai_request
+from lotad.agents.openai_feedback_repairs import (
     RETRIEVAL_FIELDS,
     FeedbackDecision,
     apply_corrections,
     correction_prompt,
 )
-from lotad.agents.llm_extractor import (
+from lotad.agents.shared_contracts import (
+    Candidate,
+    Decision,
+    Video,
+    digest,
+    validate_selection,
+)
+from lotad.agents.shared_contracts import IngestionExtraction as Extraction
+from lotad.agents.shared_extraction import (
+    BaseExtractor,
     CandidateMatch,
-    LLMExtractor,
     MatchResult,
     VideoClassification,
     VideoType,
     _description_is_sufficient,
     _normalize_search_title,
 )
-from lotad.agents.metadata_api import build_openai_request, feedback_input, prompt_text
-from lotad.agents.metadata_contracts import (
-    Candidate,
-    Decision,
-    Extraction,
-    Video,
-    digest,
-    validate_selection,
+from lotad.agents.shared_prompts import feedback_input
+from lotad.agents.shared_prompts import ingestion_prompt_text as prompt_text
+from lotad.agents.touhoudb_artist_context import (
+    ARTIST_GUIDANCE,
+    ARTIST_TOOL,
+    ArtistLookup,
+    artist_context,
 )
-from lotad.config import Settings
 from lotad.db.models import ConfidenceLevel
-from lotad.ingestion.touhoudb_client import TouhouDBClient
 from lotad.ingestion.touhoudb_models import AlbumDetail, ArtistForAlbum, ArtistForSong, SongDetail
 
 if TYPE_CHECKING:
     from sqlalchemy import Connection
 
-    from lotad.ingestion.youtube_client import YouTubeClient
 
 logger = logging.getLogger(__name__)
 OPENAI_URL = "https://api.openai.com/v1/responses"
@@ -119,7 +122,7 @@ def catalog_candidate(detail: SongDetail | AlbumDetail) -> Candidate:
     )
 
 
-class FeedbackExtractor(LLMExtractor):
+class OpenAIExtractor(BaseExtractor):
     """Luna/none/simplified/feedback, retaining live artist-filtered retrieval."""
 
     async def _call(
@@ -388,7 +391,7 @@ class FeedbackExtractor(LLMExtractor):
     ) -> tuple[list[Candidate], dict[str, SongDetail | AlbumDetail], list[dict[str, Any]]]:
         details: dict[str, SongDetail | AlbumDetail] = {}
         searches: list[dict[str, Any]] = []
-        if extracted.video_type == "preview":
+        if extracted.video_type == "excerpt":
             return [], details, searches
         filters = await self._artist_filters(extracted, conn)
         queries: list[tuple[str, str | None]]
@@ -621,17 +624,3 @@ class FeedbackExtractor(LLMExtractor):
             duration_seconds=detail.lengthSeconds if isinstance(detail, SongDetail) else None,
             album_names=[a.name for a in detail.albums] if isinstance(detail, SongDetail) else [],
         )
-
-
-@asynccontextmanager
-async def ingestion_extractor(
-    settings: Settings, tdb: TouhouDBClient, youtube: YouTubeClient | None = None
-) -> AsyncIterator[LLMExtractor]:
-    if settings.ingestion_llm_backend == "openai_feedback":
-        extractor: LLMExtractor = FeedbackExtractor(settings, tdb, youtube_client=youtube)
-    else:
-        extractor = LLMExtractor(settings, tdb, youtube_client=youtube)
-    try:
-        yield extractor
-    finally:
-        await extractor.aclose()

@@ -8,31 +8,31 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
-from lotad.agents.metadata_contracts import (
+from lotad.agents.shared_contracts import (
     Candidate as Candidate,
 )
-from lotad.agents.metadata_contracts import (
+from lotad.agents.shared_contracts import (
     Decision as Decision,
 )
-from lotad.agents.metadata_contracts import (
+from lotad.agents.shared_contracts import (
     Extraction as Extraction,
 )
-from lotad.agents.metadata_contracts import (
+from lotad.agents.shared_contracts import (
     Outcome as Outcome,
 )
-from lotad.agents.metadata_contracts import (
+from lotad.agents.shared_contracts import (
     Record as Record,
 )
-from lotad.agents.metadata_contracts import (
+from lotad.agents.shared_contracts import (
     Track as Track,
 )
-from lotad.agents.metadata_contracts import (
+from lotad.agents.shared_contracts import (
     Video as Video,
 )
-from lotad.agents.metadata_contracts import (
+from lotad.agents.shared_contracts import (
     digest as digest,
 )
-from lotad.agents.metadata_contracts import (
+from lotad.agents.shared_contracts import (
     strict_schema as strict_schema,
 )
 

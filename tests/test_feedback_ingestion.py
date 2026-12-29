@@ -13,16 +13,18 @@ import httpx
 import pytest
 from click.testing import CliRunner
 
-from lotad.agents.feedback_extractor import (
+from lotad.agents.claude_extractor import ClaudeExtractor
+from lotad.agents.ingestion_backend import ingestion_extractor
+from lotad.agents.openai_extractor import (
     OPENAI_URL,
-    FeedbackExtractor,
     MetadataProviderError,
+    OpenAIExtractor,
     catalog_candidate,
-    ingestion_extractor,
 )
-from lotad.agents.feedback_repairs import FeedbackDecision
-from lotad.agents.llm_extractor import LLMExtractor, VideoClassification, VideoType
-from lotad.agents.metadata_contracts import Decision, Extraction
+from lotad.agents.openai_feedback_repairs import FeedbackDecision
+from lotad.agents.shared_contracts import Decision
+from lotad.agents.shared_contracts import IngestionExtraction as Extraction
+from lotad.agents.shared_extraction import VideoClassification, VideoType
 from lotad.benchmark.models import Matrix
 from lotad.benchmark.providers import build_request
 from lotad.cli.tasks import _wizards
@@ -99,11 +101,11 @@ def responses(respx_mock, extracted, decision):
 
 @pytest.mark.parametrize("kind", ["single_song", "composite_tracks", "unknown"])
 async def test_album_retrieval_does_not_require_album_classification(settings, tdb, kind):
-    from lotad.agents.metadata_contracts import Video
+    from lotad.agents.shared_contracts import Video
 
     tdb.search_albums.return_value = [AlbumDetail(id=1, name="An EP")]
     tdb.get_album.return_value = AlbumDetail(id=2, name="Linked release")
-    candidate, _, searches = await FeedbackExtractor(settings, tdb)._candidates(
+    candidate, _, searches = await OpenAIExtractor(settings, tdb)._candidates(
         extraction(video_type=kind, album_title="An EP", tracks=[{"title": "A track"}]),
         None,
         Video(video_id="", title="Upload", description="https://touhoudb.com/Al/2"),
@@ -116,7 +118,7 @@ async def test_album_retrieval_does_not_require_album_classification(settings, t
 
 @pytest.mark.parametrize("status", [404, 503])
 async def test_album_link_failure_is_not_silently_an_empty_pool(settings, tdb, status):
-    from lotad.agents.metadata_contracts import Video
+    from lotad.agents.shared_contracts import Video
 
     response = httpx.Response(
         status, request=httpx.Request("GET", "https://touhoudb.com/api/albums/2")
@@ -124,7 +126,7 @@ async def test_album_link_failure_is_not_silently_an_empty_pool(settings, tdb, s
     tdb.get_album.side_effect = httpx.HTTPStatusError(
         "failed", request=response.request, response=response
     )
-    call = FeedbackExtractor(settings, tdb)._candidates(
+    call = OpenAIExtractor(settings, tdb)._candidates(
         extraction(), None, Video(video_id="", title="https://touhoudb.com/Al/2")
     )
     if status == 503:
@@ -165,7 +167,7 @@ async def test_requested_comments_reach_extraction_and_feedback(settings, tdb, r
             httpx.Response(200, json=completion(Decision(action="stub", reason="Source supplied"))),
         ]
     )
-    result = await find(FeedbackExtractor(settings, tdb, youtube_client=youtube))
+    result = await find(OpenAIExtractor(settings, tdb, youtube_client=youtube))
     youtube.get_video_comments.assert_called_once_with("abcdefghijk", max_results=15)
     first, second, feedback = [json.loads(c.request.content) for c in route.calls]
     assert first["tools"][0]["name"] == "request_more_context"
@@ -185,7 +187,7 @@ async def test_comments_do_not_add_calls_when_unneeded(settings, tdb, respx_mock
     youtube = SimpleNamespace(get_video_comments=MagicMock())
     settings.ingestion_fetch_comments = gate != "disabled"
     route = responses(respx_mock, extraction(), Decision(action="review", reason="Unknown"))
-    result = await FeedbackExtractor(settings, tdb, youtube_client=youtube).find_match(
+    result = await OpenAIExtractor(settings, tdb, youtube_client=youtube).find_match(
         title="Recording",
         description="Title: Recording\nCircle: Creator\nOriginal: Source"
         if gate == "sufficient"
@@ -208,7 +210,7 @@ async def test_comment_failure_finishes_with_explicit_empty_context(
     if failure == "exception":
         youtube.get_video_comments.side_effect = RuntimeError("Network failed")
     elif failure == "timeout":
-        monkeypatch.setattr("lotad.agents.feedback_extractor.COMMENT_TIMEOUT_SECONDS", 0)
+        monkeypatch.setattr("lotad.agents.openai_extractor.COMMENT_TIMEOUT_SECONDS", 0)
     route = respx_mock.post(OPENAI_URL).mock(
         side_effect=[
             httpx.Response(200, json=comment_request()),
@@ -216,7 +218,7 @@ async def test_comment_failure_finishes_with_explicit_empty_context(
             httpx.Response(200, json=completion(Decision(action="review", reason="Insufficient"))),
         ]
     )
-    result = await find(FeedbackExtractor(settings, tdb, youtube_client=youtube))
+    result = await find(OpenAIExtractor(settings, tdb, youtube_client=youtube))
     assert route.call_count == 3 and not _can_auto_ingest(result)
     assert result.llm_metadata["comment_context"]["comments"] == []
     assert result.llm_metadata["comment_context"]["status"] == (
@@ -240,7 +242,7 @@ async def test_invalid_comment_calls_stop_before_catalog_decisions(
         side_effect=[httpx.Response(200, json=first), httpx.Response(200, json=comment_request())]
     )
     with pytest.raises(MetadataProviderError):
-        await find(FeedbackExtractor(settings, tdb, youtube_client=youtube))
+        await find(OpenAIExtractor(settings, tdb, youtube_client=youtube))
     assert route.call_count == (2 if failure == "repeated" else 1)
     assert youtube.get_video_comments.call_count == (1 if failure == "repeated" else 0)
     tdb.search_songs.assert_not_called()
@@ -258,7 +260,7 @@ async def test_comment_context_is_bounded_and_reasoning_is_not_persisted(setting
             httpx.Response(200, json=completion(Decision(action="review", reason="Unknown"))),
         ]
     )
-    result = await find(FeedbackExtractor(settings, tdb, youtube_client=youtube))
+    result = await find(OpenAIExtractor(settings, tdb, youtube_client=youtube))
     comments = result.llm_metadata["comment_context"]["comments"]
     assert sum(map(len, comments)) == 12000 and max(map(len, comments)) == 2000
     assert json.loads(route.calls[0].request.content)["include"] == ["reasoning.encrypted_content"]
@@ -271,7 +273,7 @@ async def test_live_feedback_uses_winning_request_and_overrides_candidate_order(
 ):
     from pathlib import Path
 
-    from lotad.agents.metadata_api import prompt_text
+    from lotad.agents.shared_prompts import ingestion_prompt_text as prompt_text
 
     tdb.search_songs.return_value = [
         SongDetail(id=1, name="Source theme", songType="Original", artistString="ZUN"),
@@ -282,7 +284,7 @@ async def test_live_feedback_uses_winning_request_and_overrides_candidate_order(
         extraction(),
         Decision(action="match", matches=["song:2"], reason="Recording and arranger agree"),
     )
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert result.best_match.touhoudb_id == 2 and _can_auto_ingest(result)
     assert result.decision.action == "match"
     payload = json.loads(route.calls[0].request.content)
@@ -315,7 +317,7 @@ async def test_nonmatch_decisions_clear_old_match_and_never_auto_ingest(
 ):
     extracted = extraction(video_type="preview") if action == "exclude" else extraction()
     route = responses(respx_mock, extracted, Decision(action=action, reason="Needs this outcome"))
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert route.call_count == 2
     assert not _can_auto_ingest(result) and result.best_match is None
     assert result.decision.action == action
@@ -342,7 +344,7 @@ async def test_invalid_feedback_cannot_fall_back_to_a_catalog_match(
         extraction(),
         Decision(action="match", matches=selection, reason="bad selection"),
     )
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert result.decision.action == "review" and result.best_match is None
     assert result.llm_metadata["proposed_decision"]["matches"] == selection
     assert not _can_auto_ingest(result)
@@ -350,7 +352,7 @@ async def test_invalid_feedback_cannot_fall_back_to_a_catalog_match(
 
 async def test_unsupported_stub_and_unknown_are_review(settings, tdb, respx_mock):
     responses(respx_mock, extraction(video_type="unknown"), Decision(action="stub", reason="guess"))
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert result.decision.action == "review" and result.video_type == VideoType.UNKNOWN
     tdb.search_songs.assert_not_called()
 
@@ -367,7 +369,7 @@ async def test_album_ids_and_missing_catalog_tracks_stay_manual(settings, tdb, r
         extraction(video_type="full_album", album_title="Album"),
         Decision(action="match", matches=["album:1"], reason="album"),
     )
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert not _can_auto_ingest(result)
     if partial:
         assert result.decision.action == "review" and not result.album_track_touhoudb_ids
@@ -396,7 +398,7 @@ async def test_composite_keeps_selected_order_and_timestamps_for_wizard(
         extracted,
         Decision(action="match", matches=["song:11", "song:22"], reason="both recordings"),
     )
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert not _can_auto_ingest(result)
     assert [r.best_match.touhoudb_id for r in result.track_results] == [11, 22]
     ingest = AsyncMock()
@@ -427,7 +429,7 @@ async def test_truncated_response_never_creates_a_decision(settings, tdb, respx_
         + [incomplete]
     )
     with pytest.raises(MetadataProviderError, match="incomplete or truncated"):
-        await find(FeedbackExtractor(settings, tdb))
+        await find(OpenAIExtractor(settings, tdb))
     assert route.call_count == (2 if stage == "feedback" else 1)
 
 
@@ -439,7 +441,7 @@ async def test_provider_rejections_are_not_retried_or_treated_as_no_match(
         status, json={"error": {"message": "Denied test-openai-key"}}
     )
     with pytest.raises(MetadataProviderError) as caught:
-        await find(FeedbackExtractor(settings, tdb))
+        await find(OpenAIExtractor(settings, tdb))
     assert caught.value.http_status == status and "test-openai-key" not in str(caught.value)
     assert route.call_count == 1
     tdb.search_songs.assert_not_called()
@@ -467,7 +469,7 @@ async def test_artist_fallbacks_and_role_evidence(settings, tdb, respx_mock):
         extraction(circle_name="Circle"),
         Decision(action="match", matches=["song:2"], reason="creator agrees"),
     )
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert [c.kwargs["artist_id"] for c in tdb.search_songs.await_args_list] == [10, 20]
     assert result.best_match.touhoudb_id == 2
     candidate = catalog_candidate(song)
@@ -478,8 +480,8 @@ async def test_artist_fallbacks_and_role_evidence(settings, tdb, respx_mock):
 
 async def test_backend_selection_and_legacy_client_cleanup(settings, tdb):
     async with ingestion_extractor(settings, tdb) as extractor:
-        assert isinstance(extractor, FeedbackExtractor)
-        assert extractor._client is None
+        assert isinstance(extractor, OpenAIExtractor)
+        assert not isinstance(extractor, ClaudeExtractor)
     legacy = settings.model_copy(
         update={
             "ingestion_llm_backend": "claude_legacy",
@@ -489,7 +491,7 @@ async def test_backend_selection_and_legacy_client_cleanup(settings, tdb):
     )
     client = AsyncMock()
     async with ingestion_extractor(legacy, tdb) as extractor:
-        assert type(extractor) is LLMExtractor
+        assert type(extractor) is ClaudeExtractor
         extractor._client = client
     client.close.assert_awaited_once()
 
@@ -499,7 +501,7 @@ async def test_custom_prompts_are_explicit_and_hashed(settings, tdb, respx_mock,
     path.write_text("Extract metadata 日本語. Return JSON.", encoding="utf-8")
     settings.ingestion_extraction_prompt_path = path
     route = responses(respx_mock, extraction(), Decision(action="review", reason="uncertain"))
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert json.loads(route.calls[0].request.content)["input"][0]["content"] == path.read_text(
         encoding="utf-8"
     )
@@ -508,7 +510,7 @@ async def test_custom_prompts_are_explicit_and_hashed(settings, tdb, respx_mock,
 
 @pytest.mark.parametrize("action", ["review", "exclude"])
 def test_preview_wizard_does_not_offer_or_accept_stub_creation(monkeypatch, action):
-    classification = VideoClassification(video_type=VideoType.PREVIEW).model_dump(mode="json")
+    classification = VideoClassification(video_type=VideoType.EXCERPT).model_dump(mode="json")
     data = {
         "llm_classification": classification,
         "llm_match": {
@@ -566,6 +568,7 @@ async def test_enrich_saves_all_feedback_outcomes_without_pipeline_writes(
     task = {
         "id": 1,
         "task_type": "INGEST_FAILED",
+        "status": "OPEN",
         "related_video_id": 2,
         "data": {"playlist_db_id": 3},
     }
@@ -648,7 +651,7 @@ async def test_repair_retrieves_again_and_accepts_only_final_pool(
             ),
         ]
     )
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert result.classification.song_title == "Correct title"
     assert _enrichment_data(result)["llm_classification"]["song_title"] == "Correct title"
     assert tdb.search_songs.await_args_list[0].args == ("Old title",)
@@ -684,7 +687,7 @@ async def test_repaired_stub_metadata_reaches_manual_ingestion(
             ),
         ]
     )
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert result.decision.action == "stub" and not _can_auto_ingest(result)
     assert _enrichment_data(result)["llm_classification"][field] == value
     assert result.llm_metadata["metadata_repair"]["retrieval_repeated"] == repeat
@@ -704,7 +707,7 @@ async def test_invalid_correction_preserves_original_and_requires_review(
 ):
     start = extraction()
     route = responses(respx_mock, start, corrected_decision(field, value))
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert result.classification.song_title == start.song_title
     assert result.classification.arranger_names == start.arranger_names
     assert result.decision.action == "review" and not _can_auto_ingest(result)
@@ -716,7 +719,7 @@ async def test_duplicate_corrections_are_rejected(settings, tdb, respx_mock):
     proposal = corrected_decision("song_title", "New")
     proposal.corrections.append(proposal.corrections[0])
     route = responses(respx_mock, extraction(), proposal)
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert result.llm_metadata["metadata_repair"]["status"] == "rejected"
     assert route.call_count == 2 and not _can_auto_ingest(result)
 
@@ -748,7 +751,7 @@ async def test_album_classification_can_be_repaired_without_auto_ingesting(
             ),
         ]
     )
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert result.video_type == VideoType.FULL_ALBUM and not _can_auto_ingest(result)
     assert result.album_track_touhoudb_ids == [11, 12]
     evidence = json.loads(json.loads(route.calls[1].request.content)["input"][1]["content"])
@@ -772,13 +775,13 @@ async def test_failed_final_revalidation_never_returns_a_match(settings, tdb, re
     if failure == "retrieval":
         tdb.search_songs.side_effect = [[], httpx.ReadTimeout("catalog failed")]
     with pytest.raises(httpx.ReadTimeout if failure == "retrieval" else MetadataProviderError):
-        await find(FeedbackExtractor(settings, tdb))
+        await find(OpenAIExtractor(settings, tdb))
 
 
 async def test_repairs_can_be_disabled(settings, tdb, respx_mock):
     settings.ingestion_feedback_repairs = False
     route = responses(respx_mock, extraction(), Decision(action="review", reason="Manual"))
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     payload = json.loads(route.calls[1].request.content)
     assert "corrections" not in payload["text"]["format"]["schema"]["properties"]
     assert result.llm_metadata["metadata_repair"] == {"enabled": False}
@@ -828,7 +831,7 @@ async def test_artist_context_supports_repair_and_survives_final_retrieval(
             ),
         ]
     )
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     context = result.llm_metadata["artist_context"]
     assert context["requested"] and context["results"][0]["status"] == "found"
     assert context["results"][0]["artists"][0]["artist_type"] == "Circle"
@@ -863,7 +866,7 @@ async def test_artist_lookup_failure_is_explicit_to_model_and_task(
             await asyncio.sleep(10)
 
         tdb.search_artists.side_effect = slow
-        monkeypatch.setattr("lotad.agents.entity_context.ARTIST_LOOKUP_TIMEOUT", 0.001)
+        monkeypatch.setattr("lotad.agents.touhoudb_artist_context.ARTIST_LOOKUP_TIMEOUT", 0.001)
     elif failure == "circuit":
         tdb.search_artists.side_effect = CircuitBreakerOpen("unavailable")
     elif failure == "invalid":
@@ -877,7 +880,7 @@ async def test_artist_lookup_failure_is_explicit_to_model_and_task(
             ),
         ]
     )
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     supplied = json.loads(json.loads(route.calls[2].request.content)["input"][-1]["output"])[
         "results"
     ][0]
@@ -911,7 +914,7 @@ async def test_artist_tool_budget_and_arguments_are_enforced(settings, tdb, resp
         ]
     )
     with pytest.raises(MetadataProviderError):
-        await find(FeedbackExtractor(settings, tdb))
+        await find(OpenAIExtractor(settings, tdb))
     assert tdb.search_artists.await_count == (1 if kind == "repeated" else 0)
 
 
@@ -922,7 +925,7 @@ async def test_artist_lookup_can_be_disabled_and_names_are_not_stripped(settings
         extraction(arranger_names=[], circle_name="(Named) Circle"),
         Decision(action="review", reason="Unclear"),
     )
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert "tools" not in json.loads(route.calls[1].request.content)
     assert result.llm_metadata["artist_context"]["offered"] is False
     tdb.search_artists.assert_awaited_once_with("(Named) Circle", max_results=3)
@@ -930,7 +933,7 @@ async def test_artist_lookup_can_be_disabled_and_names_are_not_stripped(settings
 
 @pytest.mark.parametrize("status", [429, 503])
 async def test_optional_artist_search_uses_one_http_attempt(settings, status):
-    from lotad.agents.entity_context import artist_context
+    from lotad.agents.touhoudb_artist_context import artist_context
     from lotad.ingestion.touhoudb_client import TouhouDBClient
 
     attempts = []
@@ -986,7 +989,7 @@ async def test_comments_lookup_and_repair_share_evidence_without_saving_reasonin
             ),
         ]
     )
-    result = await find(FeedbackExtractor(settings, tdb, youtube_client=youtube))
+    result = await find(OpenAIExtractor(settings, tdb, youtube_client=youtube))
     payloads = [json.loads(call.request.content) for call in route.calls]
     assert payloads[2]["include"] == ["reasoning.encrypted_content"]
     assert any(i.get("type") == "reasoning" for i in payloads[3]["input"])
@@ -1002,6 +1005,6 @@ async def test_comments_lookup_and_repair_share_evidence_without_saving_reasonin
 
 async def test_unchanged_correction_does_not_add_a_model_call(settings, tdb, respx_mock):
     route = responses(respx_mock, extraction(), corrected_decision("song_title", "蛍狩り"))
-    result = await find(FeedbackExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     assert route.call_count == 2
     assert result.llm_metadata["metadata_repair"]["status"] == "no_change"

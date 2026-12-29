@@ -133,24 +133,24 @@ def count_tasks_by_type(
 ENRICH_FAIL_LIMIT = 3
 
 
-def list_unenriched_ingest_failed(
+def list_ingest_failed_for_enrichment(
     conn: Connection,
     *,
-    limit: int = 50,
+    limit: int | None = 50,
+    reenrich: bool = False,
 ) -> list[Any]:
-    """Return OPEN INGEST_FAILED tasks that have not yet been LLM-enriched.
+    """Select an OPEN task batch, optionally including prior enrichments and failures.
 
-    Tasks that have timed out ``ENRICH_FAIL_LIMIT`` or more times are excluded
+    By default, tasks that have timed out ``ENRICH_FAIL_LIMIT`` times are excluded
     from the batch queue — they block the front of every run and waste tokens
     retrying queries that TouhouDB consistently cannot answer.  They remain
     OPEN so the user can still resolve them manually via ``tasks resolve``.
+    Explicit re-enrichment includes these tasks and previously enriched open tasks.
     """
-    stmt = (
-        sa.select(tasks)
-        .where(
-            sa.and_(
-                tasks.c.task_type == TaskType.INGEST_FAILED,
-                tasks.c.status == TaskStatus.OPEN,
+    conditions = [tasks.c.task_type == TaskType.INGEST_FAILED, tasks.c.status == TaskStatus.OPEN]
+    if not reenrich:
+        conditions.extend(
+            [
                 tasks.c.llm_enriched_at.is_(None),
                 # Exclude tasks that have already hit the per-task timeout limit.
                 # data->>'enrich_fail_count' is NULL for tasks that have never
@@ -163,11 +163,13 @@ def list_unenriched_ingest_failed(
                     )
                     < ENRICH_FAIL_LIMIT,
                 ),
-            )
+            ]
         )
-        .order_by(tasks.c.created_at.asc())
-        .limit(limit)
-    )
+    stmt = sa.select(tasks).where(*conditions)
+    if reenrich:
+        # Successful reruns move to the end, allowing successive bounded batches to advance.
+        stmt = stmt.order_by(tasks.c.llm_enriched_at.asc().nulls_first())
+    stmt = stmt.order_by(tasks.c.created_at.asc(), tasks.c.id.asc()).limit(limit)
     return list(conn.execute(stmt).mappings().all())
 
 
