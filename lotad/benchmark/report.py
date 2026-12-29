@@ -7,6 +7,7 @@ import html
 import json
 import statistics
 from collections import Counter, defaultdict
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -35,11 +36,14 @@ input{padding:8px;min-width:240px}button{padding:8px;margin-left:8px;cursor:poin
 
 
 def document(title: str, body: str) -> str:
+    sorting = (
+        files("lotad.benchmark").joinpath("templates", "sortable.js").read_text(encoding="utf-8")
+    )
     return (
         f'<!doctype html><html lang="en"><meta charset="utf-8">'
         f'<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{html.escape(title)}</title><style>{STYLE}</style><body>"
-        f"<h1>{html.escape(title)}</h1>{body}</body></html>"
+        f"<h1>{html.escape(title)}</h1>{body}<script>{sorting}</script></body></html>"
     )
 
 
@@ -168,13 +172,15 @@ def review(dataset: Dataset, output: Path) -> None:
             "and set status to reviewed. "
             "Only reviewed labels are scored. Not-found searches are dated and bounded; "
             "historical predictions are not answers.</p>"
-            "<details><summary>Case index</summary><table><tr><th>Case</th><th>Title</th>"
-            "<th>Outcome</th><th>Confidence</th><th>Flags</th><th>Pool coverage</th></tr>"
+            "<details><summary>Case index</summary><table><thead><tr><th>Case</th><th>Title</th>"
+            "<th>Outcome</th><th>Confidence</th><th>Flags</th><th>Pool coverage</th>"
+            "</tr></thead><tbody>"
             + "".join(index)
-            + "</table></details>"
+            + "</tbody></table></details>"
             + controls
             + "".join(cards),
-        )
+        ),
+        encoding="utf-8",
     )
 
 
@@ -482,12 +488,16 @@ def report(
         "mean_cost_usd",
         "cache_read_fraction",
     ]
-    table = '<div class="scroll"><table><tr>' + "".join(f"<th>{h}</th>" for h in headers) + "</tr>"
+    table = (
+        '<div class="scroll"><table><thead><tr>'
+        + "".join(f"<th>{h}</th>" for h in headers)
+        + "</tr></thead><tbody>"
+    )
     for row in summary:
         table += (
             "<tr>"
             + "".join(
-                "<td>"
+                f'<td data-sort-value="{html.escape(json.dumps(row[h]), quote=True)}">'
                 + html.escape(
                     "—"
                     if row[h] is None
@@ -500,7 +510,7 @@ def report(
             )
             + "</tr>"
         )
-    table += "</table></div>"
+    table += "</tbody></table></div>"
     incomplete = len(rows) != len(manifest["variants"]) * len(cases)
     body = (
         (
@@ -557,5 +567,7 @@ def report(
         + table
         + "".join(f'<img src="{name}" alt="{name}">' for name in images)
     )
-    (output / "index.html").write_text(document("Ingestion benchmark · results", body))
+    (output / "index.html").write_text(
+        document("Ingestion benchmark · results", body), encoding="utf-8"
+    )
     return result

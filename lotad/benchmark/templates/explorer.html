@@ -15,13 +15,14 @@
 <section class="panel" id="case-browser"><h2>Choose a case</h2><div class="controls"><label>Search title, task or tag<input id="search" placeholder="e.g. task-70, medley"></label><label>Error in any configuration<select id="error-filter"><option value="">All patterns</option></select></label><button id="clear-filters" hidden>Clear filters</button></div><p id="case-count" role="status" aria-live="polite" class="subtle"></p><div class="scroll case-list-scroll"><table><thead><tr><th>Case / recording</th><th>Expected action</th><th class="num">Correct outcomes</th><th class="num">All graded metadata correct</th></tr></thead><tbody id="case-list"></tbody></table></div></section>
 <section class="panel"><h2>Observed error patterns</h2><p class="subtle">Across all configurations. Click to show the affected cases in the list alongside.</p><div id="patterns"></div><p class="subtle">A case can have several error patterns. Severity still assigns one penalty per result.</p></section>
 </div>
-<section id="case-panel" class="panel"><div class="case-heading"><div><div class="eyebrow" id="case-id"></div><h2 id="case-title"></h2></div><button id="export-case">Export all results for this case</button></div><p id="expected"></p><div id="pool-warning" class="banner" hidden></div><div id="case-tags" class="pills"></div><p id="case-performance" class="notice"></p><p class="subtle">All configurations appear below; scroll horizontally to compare them. Green/red cells are graded; uncolored cells have no extraction target. Use a column's inspect button for its full output and saved requests.</p><div class="matrix scroll" tabindex="0" aria-label="All configuration results for the selected case"><table id="all-results"><thead id="matrix-head"></thead><tbody id="matrix-body"></tbody></table></div><div id="hypothesis" class="notice"></div><details><summary>Supplied input, frozen candidates, retrieval provenance and label evidence</summary><pre id="source"></pre></details><details id="inspection"><summary id="inspection-title">Inspect a configuration</summary><pre id="inspection-output"></pre><h3>Saved requests, settings, usage and stop reasons</h3><pre id="requests"></pre></details><p class="subtle">Notes and reasons are public structured output, not proof of what caused an error. Provider thinking content is never displayed.</p></section>
-<details class="panel" id="rankings"><summary>Overall configuration rankings</summary><p class="subtle">Sorted by severity penalty. Check both outcome accuracy and metadata accuracy on the same cases.</p><div class="scroll"><table><thead><tr><th>Configuration</th><th class="num">Outcome</th><th class="num">Penalty ↓</th><th class="num">False matches</th><th class="num">USD / video</th><th class="num">Cached input</th></tr></thead><tbody id="ranking"></tbody></table></div></details>
+<section id="case-panel" class="panel"><div class="case-heading"><div><div class="eyebrow" id="case-id"></div><h2 id="case-title"></h2></div><button id="export-case">Export all results for this case</button></div><p id="expected"></p><div id="pool-warning" class="banner" hidden></div><div id="case-tags" class="pills"></div><p id="case-performance" class="notice"></p><p class="subtle">All configurations appear below; scroll horizontally to compare them. Green/red cells are graded; uncolored cells have no extraction target. Click a column heading to sort the field rows by that column; all configurations stay aligned. Use its inspect button for full output and saved requests.</p><div class="matrix scroll" tabindex="0" aria-label="All configuration results for the selected case"><table id="all-results"><thead id="matrix-head"></thead><tbody id="matrix-body"></tbody></table></div><div id="hypothesis" class="notice"></div><details><summary>Supplied input, frozen candidates, retrieval provenance and label evidence</summary><pre id="source"></pre></details><details id="inspection"><summary id="inspection-title">Inspect a configuration</summary><pre id="inspection-output"></pre><h3>Saved requests, settings, usage and stop reasons</h3><pre id="requests"></pre></details><p class="subtle">Notes and reasons are public structured output, not proof of what caused an error. Provider thinking content is never displayed.</p></section>
+<details class="panel" id="rankings"><summary>Overall configuration rankings</summary><p class="subtle">Initially sorted by lowest severity penalty. Click any column heading to sort descending, then ascending. Check both outcome accuracy and metadata accuracy on the same cases.</p><div class="scroll"><table data-sort-column="2" data-sort-direction="ascending"><thead><tr><th>Configuration</th><th class="num">Outcome</th><th class="num">Penalty</th><th class="num">False matches</th><th class="num">USD / video</th><th class="num">Cached input</th></tr></thead><tbody id="ranking"></tbody></table></div></details>
 <details class="panel" id="pair-panel"><summary>Optional A/B comparison: improvements and regressions</summary><p class="subtle">This view does not change the all-configuration case comparison above.</p><div class="controls"><label>A · starting configuration<select id="left"></select></label><label>B · alternative configuration<select id="right"></select></label><label>Paired cases<select id="pair-filter"><option value="all">All paired cases</option><option value="errors">Cases with any error</option><option value="improved">Outcome improvements in B</option><option value="regressed">Outcome regressions in B</option></select></label></div><div id="paired" class="pair-stats"></div><div class="scroll case-list-scroll"><table><thead><tr><th>Case</th><th>A</th><th>B</th><th>Observed differences</th></tr></thead><tbody id="pair-list"></tbody></table></div><h3>Classification confusions · selection A</h3><div class="scroll"><table><thead><tr><th>Expected</th><th>Observed</th><th class="num">Cases</th></tr></thead><tbody id="confusion"></tbody></table></div></details>
 <details class="panel" id="cache-panel"><summary>Cache reuse by extraction and feedback stage</summary><p>Cached input is the fraction of input tokens read from cache, not the fraction of requests that hit. Writes and uncached tokens remain in the denominator. Stages are separated below; a long extraction prompt can otherwise hide a zero-hit feedback stage.</p><p class="subtle">A zero read fraction does not establish that caching is disabled. Check the reusable prefix, minimum cacheable length, request settings and time between calls. Missing usage is unknown, not a measured zero. Shared extraction calls appear in each scenario that uses them.</p><div class="scroll"><table class="cache-table"><thead><tr><th>Configuration</th><th>Stage</th><th>Usage known</th><th>Calls with reads</th><th>Input tokens</th><th>Read tokens</th><th>Write tokens</th><th>Uncached tokens</th><th>Cached input</th></tr></thead><tbody id="cache-stages"></tbody></table></div></details>
 <details class="panel"><summary>Cost and quality charts</summary><div class="charts" id="charts"></div></details>
 <details><summary>Run provenance and scoring configuration</summary><pre id="provenance"></pre></details>
 </main><script type="application/json" id="benchmark-data">__BENCHMARK_DATA__</script>
+<script>__TABLE_SORTING__</script>
 <script>
 (() => {
   const data = JSON.parse(document.getElementById('benchmark-data').textContent);
@@ -35,6 +36,11 @@
   const pretty = v => JSON.stringify(v, null, 2);
   const fmt = v => v === undefined ? '—' : typeof v === 'string' ? v : JSON.stringify(v);
   const pct = v => v === null || v === undefined ? '—' : (v * 100).toFixed(1) + '%';
+  const ratio = (n, d) => d ? n / d : null;
+  const cell = (text, sortValue, cls) => {
+    const td = el('td', text, cls); td.dataset.sortValue = JSON.stringify(sortValue ?? null); return td;
+  };
+  const refreshSort = id => window.LotadTableSort.refresh($(id).closest('table'));
   const summaries = data.summary.variants, variants = summaries.map(s => s.variant), rows = data.rows;
   const rowMap = new Map(rows.map(r => [r.variant + '|' + r.case_id, r]));
   const caseRows = id => variants.map(v => rowMap.get(v + '|' + id));
@@ -70,11 +76,13 @@
   if (variants.length > 1) $('right').value = variants[1];
   for (const s of [...summaries].sort((a,b) => (a.mean_severity_penalty ?? Infinity) - (b.mean_severity_penalty ?? Infinity))) {
     const tr = el('tr');
-    [s.variant, pct(s.outcome_accuracy) + ' (' + s.reviewed + ' graded)', s.mean_severity_penalty?.toFixed(2) ?? '—', s.false_accepts, s.mean_cost_usd.toFixed(4), pct(s.cache_read_fraction)].forEach((v,i) => tr.append(el('td', v, i ? 'num' : '')));
+    const keys = [s.variant, s.outcome_accuracy, s.mean_severity_penalty, s.false_accepts, s.mean_cost_usd, s.cache_read_fraction];
+    [s.variant, pct(s.outcome_accuracy) + ' (' + s.reviewed + ' graded)', s.mean_severity_penalty?.toFixed(2) ?? '—', s.false_accepts, s.mean_cost_usd.toFixed(4), pct(s.cache_read_fraction)].forEach((v,i) => tr.append(cell(v, keys[i], i ? 'num' : '')));
     $('ranking').append(tr);
     for (const [stage, c] of Object.entries(s.cache_by_stage || {})) {
       const line = el('tr');
-      [s.variant, stage, c.calls_with_usage + ' / ' + c.calls, c.calls_with_cache_reads + ' / ' + c.calls_with_usage, c.input_tokens, c.cache_read_tokens, c.cache_write_tokens, c.uncached_input_tokens, pct(c.cache_read_fraction)].forEach(v => line.append(el('td', v)));
+      const keys = [s.variant, stage, ratio(c.calls_with_usage, c.calls), ratio(c.calls_with_cache_reads, c.calls_with_usage), c.input_tokens, c.cache_read_tokens, c.cache_write_tokens, c.uncached_input_tokens, c.cache_read_fraction];
+      [s.variant, stage, c.calls_with_usage + ' / ' + c.calls, c.calls_with_cache_reads + ' / ' + c.calls_with_usage, c.input_tokens, c.cache_read_tokens, c.cache_write_tokens, c.uncached_input_tokens, pct(c.cache_read_fraction)].forEach((v,i) => line.append(cell(v, keys[i])));
       $('cache-stages').append(line);
     }
   }
@@ -116,13 +124,14 @@
       const found = caseRows(c.id).filter(r => r?.grade?.graded), metadata = found.filter(r => Object.keys(r.grade.fields).length);
       const tr = el('tr'); if (c.id === selected) tr.className = 'selected';
       const first = el('td'); first.append(caseButton(c.id));
-      tr.append(first, el('td', expected(c)), el('td', found.filter(outcome).length + ' / ' + found.length, 'num'), el('td', metadata.filter(fieldsCorrect).length + ' / ' + metadata.length, 'num'));
+      tr.append(first, el('td', expected(c)), cell(found.filter(outcome).length + ' / ' + found.length, ratio(found.filter(outcome).length, found.length), 'num'), cell(metadata.filter(fieldsCorrect).length + ' / ' + metadata.length, ratio(metadata.filter(fieldsCorrect).length, metadata.length), 'num'));
       $('case-list').append(tr);
     }
+    refreshSort('case-list');
   }
-  function addMatrixRow(label, target, values, scores = []) {
+  function addMatrixRow(label, target, values, scores = [], sortValues = values) {
     const tr = el('tr'); tr.append(el('th', label, 'field'), el('td', target, 'target'));
-    values.forEach((value,i) => {const td = el('td', undefined, tone(scores[i]));td.append(el('div', fmt(value), 'cell-value'));tr.append(td);});
+    values.forEach((value,i) => {const td = cell(undefined, sortValues[i], tone(scores[i]));td.append(el('div', fmt(value), 'cell-value'));tr.append(td);});
     $('matrix-body').append(tr);
   }
   function inspect(variant, scroll = false) {
@@ -152,7 +161,7 @@
     addMatrixRow('Decision', expected(c), results.map(action), results.map(outcome));
     addMatrixRow('Selected IDs', expected(c) === 'match' ? fmt(c.labels.acceptable_matches) : '[] — no IDs for review, stub or exclude', results.map(r => r?.decision?.matches));
     addMatrixRow('Decision valid', 'Must satisfy recording type and candidate constraints', results.map(r => r?.grade?.decision_valid));
-    addMatrixRow('Severity penalty', '0 for a correct outcome', results.map(r => r?.grade?.graded ? r.grade.severity_penalty + ' · ' + r.grade.severity_category : undefined));
+    addMatrixRow('Severity penalty', '0 for a correct outcome', results.map(r => r?.grade?.graded ? r.grade.severity_penalty + ' · ' + r.grade.severity_category : undefined), [], results.map(r => r?.grade?.graded ? r.grade.severity_penalty : null));
     const targets = {...c.labels.fields};
     if (c.labels.video_type != null) targets.video_type = [c.labels.video_type];
     if (c.labels.forbidden_original_song_names.length) targets.original_song_names_no_section_labels = {must_not_include:c.labels.forbidden_original_song_names};
@@ -164,11 +173,12 @@
     addMatrixRow('Stated reason', 'Public explanation; not separately graded', results.map(r => r?.decision?.reason));
     addMatrixRow('Extraction notes', 'Public notes', results.map(r => r?.extraction?.extraction_notes));
     addMatrixRow('Call status', 'ok', results.map(r => r?.status));
-    addMatrixRow('Cost / latency', 'Scenario totals', results.map(r => r ? '$' + r.cost_usd.toFixed(4) + ' / ' + r.elapsed_seconds.toFixed(2) + 's' : undefined));
+    addMatrixRow('Cost / latency', 'Scenario totals', results.map(r => r ? '$' + r.cost_usd.toFixed(4) + ' / ' + r.elapsed_seconds.toFixed(2) + 's' : undefined), [], results.map(r => r?.cost_usd));
     const category = results.flatMap(cats).find(k => hypotheses[k]);
     $('hypothesis').textContent = category ? 'Experiment hypothesis: ' + hypotheses[category] : 'Check general rules on fresh examples before treating a prompt change as an improvement.';
     $('source').textContent = pretty({video:c.video,candidates:c.candidates,candidate_provenance:c.candidate_provenance,labels:c.labels});
     inspect(inspected);
+    refreshSort('all-results');
   }
   function stat(parent, value, label) {const e=el('div');e.append(el('strong',value),el('span',label));parent.append(e);}
   function drawPair() {
@@ -201,6 +211,7 @@
     for(const [key,count] of [...confusion].sort((a,b)=>b[1]-a[1])) {
       const [target,observed]=key.split(' → '),tr=el('tr');tr.append(el('td',target),el('td',observed,target!==observed?'wrong':''),el('td',count,'num'));$('confusion').append(tr);
     }
+    refreshSort('pair-list'); refreshSort('confusion');
   }
   for(const id of ['left','right','pair-filter']) $(id).addEventListener('change',drawPair);
   $('search').addEventListener('input',drawList);$('error-filter').addEventListener('change',drawList);
@@ -212,5 +223,6 @@
   for(const link of document.querySelectorAll('a[href^="#"]')) link.addEventListener('click',()=>{const target=$(link.hash.slice(1));if(target?.tagName==='DETAILS')target.open=true;});
   if(location.hash) {const target=$(location.hash.slice(1));if(target?.tagName==='DETAILS')target.open=true;}
   drawList();drawCase();drawPair();
+  window.LotadTableSort.refresh();
 })();
 </script></body></html>

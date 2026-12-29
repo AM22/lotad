@@ -135,4 +135,10 @@ def explorer(
     template = (
         files("lotad.benchmark").joinpath("templates", "explorer.html").read_text(encoding="utf-8")
     )
-    output.write_text(template.replace("__BENCHMARK_DATA__", encoded), encoding="utf-8")
+    sorting = (
+        files("lotad.benchmark").joinpath("templates", "sortable.js").read_text(encoding="utf-8")
+    )
+    output.write_text(
+        template.replace("__TABLE_SORTING__", sorting).replace("__BENCHMARK_DATA__", encoded),
+        encoding="utf-8",
+    )
