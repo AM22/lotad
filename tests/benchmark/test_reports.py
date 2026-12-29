@@ -17,10 +17,40 @@ from lotad.benchmark.models import (
 from lotad.benchmark.providers import (
     ANTHROPIC_URL,
 )
-from lotad.benchmark.report import report, review, summarize
+from lotad.benchmark.report import cache_summary, report, review, summarize
 from lotad.benchmark.runner import evidence_hash, run, write_json
 
 from .helpers import extraction, response, reviewed_labels, usable_extraction
+
+
+def test_cache_metrics_separate_stages_and_unknown_usage():
+    calls = {
+        "extract": {
+            "stage": "extraction",
+            "status": "ok",
+            "usage": {"input_tokens": 200, "cache_read_tokens": 700, "cache_write_tokens": 100},
+        },
+        "decide": {"stage": "feedback", "status": "ok", "usage": {"input_tokens": 100}},
+    }
+    row = {
+        "variant": "v",
+        "grade": {"graded": False},
+        "call_keys": ["extract", "decide"],
+        "status": "ok",
+        "cost_usd": 0.1,
+        "elapsed_seconds": 1,
+    }
+    result = summarize([row], calls)[0]
+    assert result["cache_read_fraction"] == 700 / 1100
+    stages = result["cache_by_stage"]
+    assert stages["extraction"]["cache_read_fraction"] == 0.7
+    assert stages["extraction"]["cache_write_tokens"] == 100
+    assert stages["extraction"]["calls_with_cache_reads"] == 1
+    assert stages["feedback"]["cache_read_fraction"] == 0
+    assert stages["feedback"]["calls_with_cache_reads"] == 0
+    unknown = cache_summary([{"status": "error"}])
+    assert unknown["calls"] == 1 and unknown["calls_with_usage"] == 0
+    assert unknown["cache_read_fraction"] is None
 
 
 async def test_shared_extraction_resume_reports_and_manifest(

@@ -1,68 +1,216 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ingestion benchmark · failure explorer</title>
+<title>Ingestion benchmark · case explorer</title>
 <style>
 :root{color-scheme:light dark;--bg:#f4f6fa;--panel:#fff;--ink:#172337;--muted:#627086;--line:#dce3ed;--blue:#245ecb;--soft:#edf3ff;--bad:#a52c30;--badbg:#fff0ef;--good:#187052;--goodbg:#eaf6ee;--amber:#8a5300;--amberbg:#fff3d5}
 @media(prefers-color-scheme:dark){:root{--bg:#111722;--panel:#192333;--ink:#e7edf8;--muted:#acb9cd;--line:#354156;--blue:#9ab8ff;--soft:#273953;--bad:#ffb3b3;--badbg:#42282d;--good:#94dcbb;--goodbg:#203d35;--amber:#f4cf88;--amberbg:#403522}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}main{max-width:1440px;margin:auto;padding:30px 36px 64px}h1{font-size:29px;margin:0;letter-spacing:-.6px}h2{font-size:19px;margin:0 0 12px}h3{font-size:15px;margin:0 0 8px}p{margin:6px 0 14px}.muted,small{color:var(--muted)}.eyebrow{font-size:12px;font-weight:750;letter-spacing:1.5px;color:var(--blue)}header{display:flex;justify-content:space-between;gap:20px;align-items:center;margin-bottom:22px}a{color:var(--blue)}.banner{border:1px solid var(--amber);background:var(--amberbg);color:var(--amber);padding:12px 16px;border-radius:8px;margin-bottom:22px;font-weight:650}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px;margin-bottom:20px}.top-grid{display:grid;grid-template-columns:1.6fr 1fr;gap:20px}.top-grid .panel{min-width:0}.controls{display:flex;gap:16px;flex-wrap:wrap;align-items:end}label{font-size:12px;color:var(--muted);font-weight:650;display:flex;flex-direction:column;gap:5px}select,input{color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:9px 11px;font:inherit;max-width:100%}select{min-width:190px}input{min-width:240px}button{font:inherit;color:var(--blue);background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:7px 10px;cursor:pointer}button:hover{outline:1px solid var(--blue)}button:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:3px}table{border-collapse:collapse;width:100%;font-size:13px}th{color:var(--muted);font-weight:600;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.5px}th,td{padding:10px 9px;border-bottom:1px solid var(--line);vertical-align:top}td:first-child,th:first-child{padding-left:0}.num{text-align:right;font-variant-numeric:tabular-nums}.scroll{overflow:auto}.pills{display:flex;gap:8px;flex-wrap:wrap}.pill{padding:3px 9px;border-radius:20px;font-size:12px;background:var(--soft);color:var(--blue)}.bad{color:var(--bad);background:var(--badbg)}.good{color:var(--good);background:var(--goodbg)}.neutral{color:var(--muted);background:var(--bg)}.pair-stats{display:flex;gap:25px;flex-wrap:wrap;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}.pair-stats strong{display:block;font-size:23px}.pair-stats span{font-size:12px;color:var(--muted)}.comparison{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}.result-card{border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}.result-card p{font-size:13px;margin:12px 0 0}.case-heading{display:flex;justify-content:space-between;gap:12px;align-items:start}.case-heading h2{max-width:850px}.field-table td{max-width:470px;overflow-wrap:anywhere}.field-table .wrong{background:var(--badbg);color:var(--bad)}.field-table .right{color:var(--good)}code,pre{font:12px/1.5 ui-monospace,monospace}pre{background:var(--bg);padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:6px;max-height:420px;overflow:auto}details{margin-top:14px}summary{cursor:pointer;color:var(--blue);font-size:13px;font-weight:600}.errorbar{display:grid;grid-template-columns:1fr 105px 28px;gap:12px;align-items:center;margin:8px 0;font-size:13px}.bar{height:6px;background:var(--bg);border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--blue)}.selected{background:var(--soft)}.case-button{border:0;background:none;padding:0;text-align:left;font-weight:650}.hypothesis{border-left:3px solid var(--blue);background:var(--soft);padding:12px 16px;margin-top:16px;font-size:13px}.charts{display:grid;grid-template-columns:1fr 1fr;gap:16px}.charts img{width:100%;border-radius:8px;background:#fff}.subtle{font-size:12px}.empty{padding:20px;color:var(--muted)}[hidden]{display:none!important}@media(max-width:900px){main{padding:20px 16px}.top-grid,.comparison,.charts{grid-template-columns:1fr}header{display:block}header nav{margin-top:10px}.field-table td{min-width:180px}.controls label{flex:1}select,input{width:100%;min-width:120px}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}main{max-width:1540px;margin:auto;padding:28px 32px 64px}h1{font-size:29px;margin:0;letter-spacing:-.6px}h2{font-size:19px;margin:0 0 12px}h3{font-size:15px;margin:0 0 8px}p{margin:6px 0 14px}.muted,small,.subtle{color:var(--muted)}.subtle{font-size:12px}.eyebrow{font-size:12px;font-weight:750;letter-spacing:1.5px;color:var(--blue)}header{display:flex;justify-content:space-between;gap:20px;align-items:center;margin-bottom:22px}a{color:var(--blue)}.banner{border:1px solid var(--amber);background:var(--amberbg);color:var(--amber);padding:12px 16px;border-radius:8px;margin-bottom:18px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px;margin-bottom:20px;min-width:0}.browse-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:20px}.controls{display:flex;gap:16px;flex-wrap:wrap;align-items:end}label{font-size:12px;color:var(--muted);font-weight:650;display:flex;flex-direction:column;gap:5px}select,input{color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:9px 11px;font:inherit;max-width:100%}select{min-width:190px}button{font:inherit;color:var(--blue);background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:7px 10px;cursor:pointer}button:hover{outline:1px solid var(--blue)}button:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:3px}table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}th{color:var(--muted);font-weight:600;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.4px}th,td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}.num{text-align:right;font-variant-numeric:tabular-nums}.scroll{overflow:auto}.case-list-scroll{max-height:350px}.case-list-scroll thead th{position:sticky;top:0;background:var(--panel);z-index:1}.pills{display:flex;gap:8px;flex-wrap:wrap}.pill{padding:3px 9px;border-radius:20px;font-size:12px;background:var(--soft);color:var(--blue)}.bad,.wrong{color:var(--bad);background:var(--badbg)}.good,.right{color:var(--good);background:var(--goodbg)}.neutral{color:var(--muted);background:var(--bg)}.pair-stats{display:flex;gap:25px;flex-wrap:wrap;margin:18px 0}.pair-stats strong{display:block;font-size:23px}.pair-stats span{font-size:12px;color:var(--muted)}.case-heading{display:flex;justify-content:space-between;gap:12px;align-items:start}.case-heading h2{max-width:1050px}code,pre{font:12px/1.5 ui-monospace,monospace}pre{background:var(--bg);padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:6px;max-height:420px;overflow:auto}details{margin-top:14px}summary{cursor:pointer;color:var(--blue);font-size:14px;font-weight:650}.errorbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:9px 0;font-size:13px}.errorbar button{text-align:left}.selected{background:var(--soft)}.case-button{border:0;background:none;padding:0;text-align:left;font-weight:650}.notice{border-left:3px solid var(--blue);background:var(--soft);padding:10px 14px;margin-top:12px;font-size:13px}.charts{display:grid;grid-template-columns:1fr 1fr;gap:16px}.charts img{width:100%;border-radius:8px;background:#fff}.empty{padding:20px;color:var(--muted)}.matrix{max-height:720px;border:1px solid var(--line);border-radius:8px;margin-top:15px}.matrix table{width:max-content;table-layout:fixed}.matrix th,.matrix td{min-width:245px;width:245px;max-width:245px;overflow-wrap:anywhere}.matrix .field{min-width:155px;width:155px;max-width:155px;position:sticky;left:0;background:var(--panel);z-index:2}.matrix .target{min-width:230px;width:230px;max-width:230px;background:var(--soft);position:sticky;left:155px;z-index:2}.matrix thead th{position:sticky;top:0;background:var(--panel);z-index:3;text-transform:none;font-size:12px}.matrix thead th.field,.matrix thead th.target{z-index:4}.cell-value{max-height:180px;overflow:auto;white-space:pre-wrap}.config-head button{margin-top:8px;font-size:11px}.cache-table td{white-space:nowrap}[hidden]{display:none!important}
+@media(max-width:950px){main{padding:20px 14px}.browse-grid,.charts{grid-template-columns:1fr}header{display:block}header nav{margin-top:10px}.controls label{flex:1}select,input{width:100%;min-width:120px}.matrix .field{min-width:120px;width:120px;max-width:120px}.matrix .target{position:static}.case-heading{display:block}.case-heading button{margin-bottom:12px}}
 </style></head><body><main>
 <div id="synthetic" class="banner" hidden>ILLUSTRATIVE DATA · All model outputs, costs and rankings below are fabricated. No model calls were made.</div>
 <div id="coverage-warning" class="banner" hidden></div>
-<header><div><div class="eyebrow">LOTAD / INGESTION BENCHMARK</div><h1>From model ranking to individual mistakes</h1><p id="scope" class="muted"></p></div><nav><a href="index.html">Detailed metrics &amp; charts</a> · <a href="summary.csv">CSV</a> · <a href="graded-results.json">Case results</a></nav></header>
-<div class="top-grid"><section class="panel"><h2>Compare configurations</h2><p class="subtle muted">Sorted by severity penalty. Read accuracy and automation errors together.</p><div class="scroll"><table><thead><tr><th>Configuration</th><th class="num">Outcome</th><th class="num">Penalty ↓</th><th class="num">False matches</th><th class="num">USD / video</th></tr></thead><tbody id="ranking"></tbody></table></div></section>
-<section class="panel"><h2>Observed error patterns <span class="pill">Selection A</span></h2><div id="patterns"></div><p class="subtle muted">Click a pattern to filter cases. Counts can overlap; severity assigns one penalty per case.</p></section></div>
-<section class="panel"><h2>Compare the same cases</h2><div class="controls"><label>A · starting configuration<select id="left"></select></label><label>B · alternative configuration<select id="right"></select></label><label>Case view<select id="pair-filter"><option value="all">All paired cases</option><option value="errors">Cases with any error</option><option value="improved">Outcome improvements in B</option><option value="regressed">Outcome regressions in B</option></select></label></div><div id="paired" class="pair-stats"></div><p class="subtle muted">Paired metrics use only cases graded in both selections. Metadata changes remain visible even when both actions are correct.</p></section>
-<section id="case-panel" class="panel"><div class="case-heading"><div><div class="eyebrow" id="case-id"></div><h2 id="case-title"></h2></div><button id="export-case">Export case comparison</button></div><p id="expected"></p><div id="case-tags" class="pills"></div><div id="outputs" class="comparison"></div><h3>Field-by-field evidence</h3><div class="scroll"><table class="field-table"><thead><tr><th>Field</th><th>Accepted target</th><th>A · observed</th><th>B · observed</th></tr></thead><tbody id="fields"></tbody></table></div><div id="hypothesis" class="hypothesis"></div><details><summary>Supplied input, frozen candidates and label evidence</summary><pre id="source"></pre></details><details><summary>Exact saved requests, settings, usage and stop reasons</summary><pre id="requests"></pre></details><p class="subtle muted">Notes and reasons are the model's public structured output. They suggest hypotheses, not proven causes. Provider thinking/reasoning content is never displayed.</p></section>
-<section class="panel"><h2>Case explorer</h2><div class="controls"><label>Search title, task or tag<input id="search" placeholder="e.g. medley, task-3033"></label><label>Error pattern<select id="error-filter"><option value="">All patterns</option></select></label></div><p id="case-count" class="subtle muted"></p><div class="scroll"><table><thead><tr><th>Case / recording</th><th>Expected action</th><th>A · observed</th><th>B · observed</th><th>Observed differences</th></tr></thead><tbody id="case-list"></tbody></table></div></section>
-<section class="panel"><h2>Classification confusions <span class="pill">Selection A</span></h2><p class="subtle muted">Only cases with a reviewed classification target and a parsed extraction. Missing responses are call failures, not guessed classifications.</p><div class="scroll"><table><thead><tr><th>Expected</th><th>Observed</th><th class="num">Cases</th></tr></thead><tbody id="confusion"></tbody></table></div></section>
-<section class="panel"><h2>Cost and quality</h2><div class="charts" id="charts"></div></section>
+<header><div><div class="eyebrow">LOTAD / INGESTION BENCHMARK</div><h1>One case. Every configuration.</h1><p id="scope" class="muted"></p></div><nav><a href="#rankings">Rankings</a> · <a href="#cache-panel">Cache use</a> · <a href="index.html">Detailed metrics</a> · <a href="summary.csv">CSV</a></nav></header>
+<div id="retrieval-summary" class="notice"></div>
+<div class="browse-grid">
+<section class="panel" id="case-browser"><h2>Choose a case</h2><div class="controls"><label>Search title, task or tag<input id="search" placeholder="e.g. task-70, medley"></label><label>Error in any configuration<select id="error-filter"><option value="">All patterns</option></select></label><button id="clear-filters" hidden>Clear filters</button></div><p id="case-count" role="status" aria-live="polite" class="subtle"></p><div class="scroll case-list-scroll"><table><thead><tr><th>Case / recording</th><th>Expected action</th><th class="num">Correct outcomes</th><th class="num">All graded metadata correct</th></tr></thead><tbody id="case-list"></tbody></table></div></section>
+<section class="panel"><h2>Observed error patterns</h2><p class="subtle">Across all configurations. Click to show the affected cases in the list alongside.</p><div id="patterns"></div><p class="subtle">A case can have several error patterns. Severity still assigns one penalty per result.</p></section>
+</div>
+<section id="case-panel" class="panel"><div class="case-heading"><div><div class="eyebrow" id="case-id"></div><h2 id="case-title"></h2></div><button id="export-case">Export all results for this case</button></div><p id="expected"></p><div id="pool-warning" class="banner" hidden></div><div id="case-tags" class="pills"></div><p id="case-performance" class="notice"></p><p class="subtle">All configurations appear below; scroll horizontally to compare them. Green/red cells are graded; uncolored cells have no extraction target. Use a column's inspect button for its full output and saved requests.</p><div class="matrix scroll" tabindex="0" aria-label="All configuration results for the selected case"><table id="all-results"><thead id="matrix-head"></thead><tbody id="matrix-body"></tbody></table></div><div id="hypothesis" class="notice"></div><details><summary>Supplied input, frozen candidates, retrieval provenance and label evidence</summary><pre id="source"></pre></details><details id="inspection"><summary id="inspection-title">Inspect a configuration</summary><pre id="inspection-output"></pre><h3>Saved requests, settings, usage and stop reasons</h3><pre id="requests"></pre></details><p class="subtle">Notes and reasons are public structured output, not proof of what caused an error. Provider thinking content is never displayed.</p></section>
+<details class="panel" id="rankings"><summary>Overall configuration rankings</summary><p class="subtle">Sorted by severity penalty. Check both outcome accuracy and metadata accuracy on the same cases.</p><div class="scroll"><table><thead><tr><th>Configuration</th><th class="num">Outcome</th><th class="num">Penalty ↓</th><th class="num">False matches</th><th class="num">USD / video</th><th class="num">Cached input</th></tr></thead><tbody id="ranking"></tbody></table></div></details>
+<details class="panel" id="pair-panel"><summary>Optional A/B comparison: improvements and regressions</summary><p class="subtle">This view does not change the all-configuration case comparison above.</p><div class="controls"><label>A · starting configuration<select id="left"></select></label><label>B · alternative configuration<select id="right"></select></label><label>Paired cases<select id="pair-filter"><option value="all">All paired cases</option><option value="errors">Cases with any error</option><option value="improved">Outcome improvements in B</option><option value="regressed">Outcome regressions in B</option></select></label></div><div id="paired" class="pair-stats"></div><div class="scroll case-list-scroll"><table><thead><tr><th>Case</th><th>A</th><th>B</th><th>Observed differences</th></tr></thead><tbody id="pair-list"></tbody></table></div><h3>Classification confusions · selection A</h3><div class="scroll"><table><thead><tr><th>Expected</th><th>Observed</th><th class="num">Cases</th></tr></thead><tbody id="confusion"></tbody></table></div></details>
+<details class="panel" id="cache-panel"><summary>Cache reuse by extraction and feedback stage</summary><p>Cached input is the fraction of input tokens read from cache, not the fraction of requests that hit. Writes and uncached tokens remain in the denominator. Stages are separated below; a long extraction prompt can otherwise hide a zero-hit feedback stage.</p><p class="subtle">A zero read fraction does not establish that caching is disabled. Check the reusable prefix, minimum cacheable length, request settings and time between calls. Missing usage is unknown, not a measured zero. Shared extraction calls appear in each scenario that uses them.</p><div class="scroll"><table class="cache-table"><thead><tr><th>Configuration</th><th>Stage</th><th>Usage known</th><th>Calls with reads</th><th>Input tokens</th><th>Read tokens</th><th>Write tokens</th><th>Uncached tokens</th><th>Cached input</th></tr></thead><tbody id="cache-stages"></tbody></table></div></details>
+<details class="panel"><summary>Cost and quality charts</summary><div class="charts" id="charts"></div></details>
 <details><summary>Run provenance and scoring configuration</summary><pre id="provenance"></pre></details>
 </main><script type="application/json" id="benchmark-data">__BENCHMARK_DATA__</script>
 <script>
 (() => {
-const data=JSON.parse(document.getElementById('benchmark-data').textContent);
-const $=id=>document.getElementById(id), el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
-const pretty=v=>JSON.stringify(v,null,2), fmt=v=>v===null||v===undefined?'—':JSON.stringify(v), pct=v=>v===null?'—':(v*100).toFixed(1)+'%';
-const summaries=data.summary.variants, variants=summaries.map(s=>s.variant), rows=data.rows;
-const planned=Object.keys(data.cases).length*(data.provenance.variants?.length||variants.length);
-if(rows.length!==planned){$('coverage-warning').hidden=false;$('coverage-warning').textContent='Partial run: '+rows.length+' / '+planned+' case results. Do not rank configurations with unequal coverage; use the paired comparison.';}
-const rowMap=new Map(rows.map(r=>[r.variant+'|'+r.case_id,r]));
-const names={classification:'Classification',track_sequence:'Recording sequence / timestamps',artist_credits:'Artist roles / attribution',source_themes:'Source themes',originality:'Original vs arrangement',title_or_release:'Title / release',wrong_match:'Wrong catalog match',recording_version:'Wrong recording version',unsupported_stub:'Unsupported stub',stub_metadata:'Incomplete / wrong stub metadata',unnecessary_review:'Unnecessary review',mistaken_exclusion:'Mistaken exclusion',call_or_validation_failure:'Call / validation failure',other_metadata:'Other metadata'};
-const hypotheses={classification:'Check whether the prompt distinguishes source themes within one recording from multiple independent recordings. Test a general rule on held-out examples.',track_sequence:'Check recording boundaries, source-theme sections versus independent tracks, and timestamp extraction separately.',artist_credits:'Check track credits versus album-wide credits, illustrator roles, and evidence for uploader authorship.',source_themes:'Check whether a missing source needs comments or catalog enrichment; avoid guessing sources from character or section names.',title_or_release:'Check preference for the supplied release title over an uploader translation, while preserving remix/remaster labels.',originality:'Check that absent source credits do not imply an independent composition.',recording_version:'Check explicit version labels against the selected candidate; defer when the exact recording is absent.'};
-let selected=(rows.find(r=>(r.diagnostics.categories||[]).includes('classification'))||rows.find(r=>r.diagnostics.categories.length)||rows[0]||{}).case_id;
-const choose=(id,list)=>list.forEach(v=>{const o=el('option',v);o.value=v;$(id).append(o);});choose('left',variants);choose('right',variants);if(variants.length>1)$('right').value=variants[1];
-Object.entries(names).forEach(([key,name])=>{const o=el('option',name);o.value=key;$('error-filter').append(o);});
-$('synthetic').hidden=!data.summary.synthetic;
-$('scope').textContent=Object.keys(data.cases).length+' cases · '+variants.length+' configurations · '+data.summary.grader_version+' · '+(data.summary.synthetic?'fabricated demonstration':'saved experiment outputs');
-for(const s of [...summaries].sort((a,b)=>(a.mean_severity_penalty??Infinity)-(b.mean_severity_penalty??Infinity))){const tr=el('tr');[s.variant,pct(s.outcome_accuracy)+' ('+s.reviewed+' graded)',s.mean_severity_penalty?.toFixed(2)??'—',s.false_accepts,s.mean_cost_usd.toFixed(4)].forEach((v,i)=>tr.append(el('td',v,i?'num':'')));$('ranking').append(tr);}
-$('provenance').textContent=pretty({synthetic:data.summary.synthetic,scoring:{grader:data.summary.grader_version,weights:data.summary.severity_weights,label_hash:data.summary.label_hash},...data.provenance});
-for(const name of ['cost-severity.svg','cost-quality.svg']){const a=el('a');a.href=name;const img=el('img');img.src=name;img.alt=(data.summary.synthetic?'Illustrative data: ':'')+name.replace('.svg','');img.addEventListener('error',()=>a.remove());a.append(img);$('charts').append(a);}
-const get=(side,id)=>rowMap.get($(side).value+'|'+id), cats=r=>r?.diagnostics?.categories||[], action=r=>r?.decision?.action||(r?'No decision':'Not run');
-function currentPairs(){return Object.keys(data.cases).map(id=>({id,a:get('left',id),b:get('right',id)}));}
-function stat(parent,value,label){const e=el('div');e.append(el('strong',value),el('span',label));parent.append(e);}
-function outcome(r){return r?.grade?.graded?r.grade.outcome_correct:null;}
-function draw(){
-const pairs=currentPairs(), scored=pairs.filter(p=>p.a?.grade?.graded&&p.b?.grade?.graded);
-let better=0,worse=0;for(const p of scored){for(const f of Object.keys(p.a.grade.fields)){if(!(f in p.b.grade.fields))continue;if(!p.a.grade.fields[f]&&p.b.grade.fields[f])better++;if(p.a.grade.fields[f]&&!p.b.grade.fields[f])worse++;}}
-$('paired').replaceChildren();stat($('paired'),scored.length,'Shared graded cases');stat($('paired'),scored.filter(p=>!outcome(p.a)&&outcome(p.b)).length,'Outcome improvements in B');stat($('paired'),scored.filter(p=>outcome(p.a)&&!outcome(p.b)).length,'Outcome regressions in B');stat($('paired'),better+' / '+worse,'Metadata fields improved / regressed');
-const delta=scored.reduce((n,p)=>n+p.b.grade.severity_penalty-p.a.grade.severity_penalty,0);stat($('paired'),delta.toFixed(1),'Change in total penalty (B − A)');
-const summary=summaries.find(s=>s.variant===$('left').value), counts=Object.entries(summary?.diagnostic_counts||{}).sort((a,b)=>b[1]-a[1]);$('patterns').replaceChildren();
-if(!counts.length)$('patterns').append(el('p','No observed errors in this selection.','muted'));
-for(const [category,count] of counts.slice(0,6)){const bar=el('div',undefined,'errorbar'),button=el('button',names[category]||category),track=el('div',undefined,'bar'),ink=el('i');ink.style.width=(100*count/counts[0][1])+'%';track.append(ink);button.addEventListener('click',()=>{$('error-filter').value=category;drawList();});bar.append(button,track,el('span',count));$('patterns').append(bar);}
-const confusion=new Map();for(const r of rows.filter(r=>r.variant===$('left').value&&r.grade.graded&&r.extraction)){const expected=data.cases[r.case_id].labels.video_type;if(!expected)continue;const key=expected+' → '+r.extraction.video_type;confusion.set(key,(confusion.get(key)||0)+1);}$('confusion').replaceChildren();for(const [key,count] of [...confusion].sort((a,b)=>b[1]-a[1])){const [expected,observed]=key.split(' → '),tr=el('tr');tr.append(el('td',expected),el('td',observed,expected!==observed?'wrong':''),el('td',count,'num'));$('confusion').append(tr);}
-drawList();drawCase();}
-function drawList(){const q=$('search').value.toLowerCase(), pattern=$('error-filter').value, mode=$('pair-filter').value;
-const filtered=currentPairs().filter(p=>{const c=data.cases[p.id];return (!q||(p.id+' '+c.video.title+' '+c.tags.join(' ')).toLowerCase().includes(q))&&(!pattern||cats(p.a).includes(pattern)||cats(p.b).includes(pattern))&&(mode==='all'||mode==='errors'&&(cats(p.a).length||cats(p.b).length)||mode==='improved'&&outcome(p.a)===false&&outcome(p.b)===true||mode==='regressed'&&outcome(p.a)===true&&outcome(p.b)===false);});
-$('case-list').replaceChildren();$('case-count').textContent=filtered.length+' cases shown';
-for(const p of filtered){const c=data.cases[p.id],tr=el('tr');if(p.id===selected)tr.className='selected';const first=el('td'),button=el('button',p.id+' · '+c.video.title,'case-button');button.addEventListener('click',()=>{selected=p.id;drawList();drawCase();$('case-panel').scrollIntoView({behavior:'smooth',block:'start'});});first.append(button);tr.append(first,el('td',p.a?.grade.expected_action||p.b?.grade.expected_action||'ungraded'));for(const r of [p.a,p.b]){const td=el('td');td.append(el('span',action(r), 'pill '+(outcome(r)===true?'good':outcome(r)===false?'bad':'neutral')));tr.append(td);}tr.append(el('td',[...new Set([...cats(p.a),...cats(p.b)])].map(k=>names[k]||k).join(' · ')||'None'));$('case-list').append(tr);}}
-function drawCase(){const c=data.cases[selected];$('case-panel').hidden=!c;if(!c)return;const a=get('left',selected),b=get('right',selected);
-$('case-id').textContent=selected;$('case-title').textContent=c.video.title;$('expected').textContent='Expected action with frozen pool: '+(a?.grade.expected_action||b?.grade.expected_action||'ungraded')+' · reviewed outcome: '+c.labels.outcome+' · '+c.labels.confidence+' label confidence';$('case-tags').replaceChildren(...c.tags.map(t=>el('span',t,'pill neutral')));
-$('outputs').replaceChildren();for(const [label,r] of [['A',a],['B',b]]){const card=el('div',undefined,'result-card');card.append(el('h3',label+' · '+(r?.variant||'Not run')));const badges=el('div',undefined,'pills');badges.append(el('span','Action: '+action(r),'pill '+(outcome(r)===true?'good':outcome(r)===false?'bad':'neutral')));if(r?.grade.graded)badges.append(el('span','Penalty '+r.grade.severity_penalty+' · '+r.grade.severity_category,'pill neutral'));card.append(badges);card.append(el('p','Classification: '+(r?.extraction?.video_type||'unavailable')+' · reported confidence: '+(r?.extraction?.confidence_in_classification||'—')));card.append(el('p','Selected IDs: '+(r?.decision?.matches?.join(', ')||'none')));if(r?.extraction?.extraction_notes)card.append(el('p','Extraction note: '+r.extraction.extraction_notes));if(r?.decision?.reason)card.append(el('p','Stated reason: '+r.decision.reason));card.append(el('p','Status: '+(r?.status||'not run')+' · '+(r?.cost_usd?.toFixed(4)||'—')+' USD · '+(r?.elapsed_seconds?.toFixed(2)||'—')+' seconds','muted'));$('outputs').append(card);}
-const targets={...c.labels.fields};if(c.labels.video_type!==null)targets.video_type=[c.labels.video_type];if(c.labels.forbidden_original_song_names.length)targets.original_song_names_no_section_labels={must_not_include:c.labels.forbidden_original_song_names};$('fields').replaceChildren();
-for(const [field,wanted] of Object.entries(targets)){const tr=el('tr');tr.append(el('td',field),el('td',fmt(wanted)));for(const r of [a,b]){const key=field.endsWith('_no_section_labels')?'original_song_names':field,score=r?.grade?.fields?.[field];tr.append(el('td',fmt(r?.extraction?.[key]),score===false?'wrong':score===true?'right':''));}$('fields').append(tr);}
-const category=[...cats(a),...cats(b)].find(k=>hypotheses[k]);$('hypothesis').textContent=category?'Prompt experiment hypothesis: '+hypotheses[category]:'Use observed field differences to form a prompt experiment; check regressions and validate improvements on fresh cases.';
-$('source').textContent=pretty({video:c.video,candidates:c.candidates,labels:c.labels});$('requests').textContent=pretty({A:(a?.call_keys||[]).map(k=>data.calls[k]),B:(b?.call_keys||[]).map(k=>data.calls[k])});}
-for(const id of ['left','right'])$(id).addEventListener('change',draw);for(const id of ['error-filter','pair-filter'])$(id).addEventListener('change',drawList);$('search').addEventListener('input',drawList);
-$('export-case').addEventListener('click',()=>{const blob=new Blob([pretty({synthetic:data.summary.synthetic,case:data.cases[selected],A:get('left',selected),B:get('right',selected)})],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=selected+'-comparison.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});draw();
+  const data = JSON.parse(document.getElementById('benchmark-data').textContent);
+  const $ = id => document.getElementById(id);
+  const el = (tag, text, cls) => {
+    const e = document.createElement(tag);
+    if (text !== undefined) e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+  };
+  const pretty = v => JSON.stringify(v, null, 2);
+  const fmt = v => v === undefined ? '—' : typeof v === 'string' ? v : JSON.stringify(v);
+  const pct = v => v === null || v === undefined ? '—' : (v * 100).toFixed(1) + '%';
+  const summaries = data.summary.variants, variants = summaries.map(s => s.variant), rows = data.rows;
+  const rowMap = new Map(rows.map(r => [r.variant + '|' + r.case_id, r]));
+  const caseRows = id => variants.map(v => rowMap.get(v + '|' + id));
+  const cats = r => r?.diagnostics?.categories || [];
+  const action = r => r?.decision?.action || (r ? 'No decision' : 'Not run');
+  const outcome = r => r?.grade?.graded ? r.grade.outcome_correct : null;
+  const fieldsCorrect = r => r?.grade?.graded && Object.keys(r.grade.fields).length > 0 && Object.values(r.grade.fields).every(Boolean);
+  const tone = ok => ok === true ? 'right' : ok === false ? 'wrong' : '';
+  const coverage = c => {
+    const pool = new Set(c.candidates.map(x => x.entity_type + ':' + x.id));
+    return (c.labels.acceptable_matches || []).some(ids => ids.length && ids.every(id => pool.has(id)));
+  };
+  const retrievalMiss = c => c.labels.outcome === 'match' && !coverage(c);
+  const expected = c => c.labels.status !== 'reviewed' ? 'ungraded' : retrievalMiss(c) ? 'review' : c.labels.outcome;
+  const names = {classification:'Classification',track_sequence:'Recording sequence / timestamps',artist_credits:'Artist roles / attribution',source_themes:'Source themes',originality:'Original vs arrangement',title_or_release:'Title / release',wrong_match:'Wrong catalog match',recording_version:'Wrong recording version',unsupported_stub:'Unsupported stub',stub_metadata:'Incomplete / wrong stub metadata',unnecessary_review:'Unnecessary review',mistaken_exclusion:'Mistaken exclusion',call_or_validation_failure:'Call / validation failure',other_metadata:'Other metadata'};
+  const hypotheses = {classification:'Test recording boundaries separately from source-theme sections, and check album identity against catalog evidence.',artist_credits:'Test bounded artist/circle lookups, track versus album credits, and whether feedback can repair missing extracted credits.',source_themes:'Check whether comments or verified catalog links supply the source. Character names and timestamp labels alone do not establish it.',title_or_release:'Test role disambiguation and structured track credits before searching. Preserve original release spellings and recording-version labels.',originality:'Do not infer independent composition merely because source credits are absent.',recording_version:'Check creator and recording-version evidence before accepting a similar title.'};
+  let selected = Object.keys(data.cases)[0], inspected = variants[0];
+  const planned = Object.keys(data.cases).length * (data.provenance.variants?.length || variants.length);
+  if (rows.length !== planned) {
+    $('coverage-warning').hidden = false;
+    $('coverage-warning').textContent = 'Partial run: ' + rows.length + ' / ' + planned + ' case results. Compare configurations on shared cases; not-run results are not failures.';
+  }
+  $('synthetic').hidden = !data.summary.synthetic;
+  $('scope').textContent = Object.keys(data.cases).length + ' cases · ' + variants.length + ' configurations · ' + data.summary.grader_version + ' · ' + (data.summary.synthetic ? 'fabricated demonstration' : 'saved experiment outputs');
+  const misses = Object.values(data.cases).filter(c => c.labels.status === 'reviewed' && retrievalMiss(c));
+  $('retrieval-summary').textContent = misses.length + ' known catalog matches are absent from the frozen candidate pools. This dataset coverage limit is the same for every configuration. Review is expected for those cases; the correct ID must not be invented.';
+  for (const [key, name] of Object.entries(names)) {
+    const option = el('option', name); option.value = key; $('error-filter').append(option);
+  }
+  for (const id of ['left', 'right']) for (const v of variants) {
+    const option = el('option', v); option.value = v; $(id).append(option);
+  }
+  if (variants.length > 1) $('right').value = variants[1];
+  for (const s of [...summaries].sort((a,b) => (a.mean_severity_penalty ?? Infinity) - (b.mean_severity_penalty ?? Infinity))) {
+    const tr = el('tr');
+    [s.variant, pct(s.outcome_accuracy) + ' (' + s.reviewed + ' graded)', s.mean_severity_penalty?.toFixed(2) ?? '—', s.false_accepts, s.mean_cost_usd.toFixed(4), pct(s.cache_read_fraction)].forEach((v,i) => tr.append(el('td', v, i ? 'num' : '')));
+    $('ranking').append(tr);
+    for (const [stage, c] of Object.entries(s.cache_by_stage || {})) {
+      const line = el('tr');
+      [s.variant, stage, c.calls_with_usage + ' / ' + c.calls, c.calls_with_cache_reads + ' / ' + c.calls_with_usage, c.input_tokens, c.cache_read_tokens, c.cache_write_tokens, c.uncached_input_tokens, pct(c.cache_read_fraction)].forEach(v => line.append(el('td', v)));
+      $('cache-stages').append(line);
+    }
+  }
+  $('provenance').textContent = pretty({synthetic:data.summary.synthetic, scoring:{grader:data.summary.grader_version,weights:data.summary.severity_weights,label_hash:data.summary.label_hash}, ...data.provenance});
+  for (const name of ['cost-severity.svg', 'cost-quality.svg']) {
+    const a = el('a'); a.href = name;
+    const img = el('img'); img.src = name; img.alt = (data.summary.synthetic ? 'Illustrative data: ' : '') + name.replace('.svg','');
+    img.addEventListener('error', () => a.remove()); a.append(img); $('charts').append(a);
+  }
+  const patternCounts = new Map();
+  for (const row of rows) for (const category of cats(row)) {
+    if (!patternCounts.has(category)) patternCounts.set(category, {ids:new Set(), results:0});
+    const count = patternCounts.get(category); count.ids.add(row.case_id); count.results++;
+  }
+  for (const [category, count] of [...patternCounts].sort((a,b) => b[1].ids.size - a[1].ids.size)) {
+    const line = el('div', undefined, 'errorbar'), button = el('button', names[category] || category);
+    button.addEventListener('click', () => {
+      $('search').value = ''; $('error-filter').value = category; drawList();
+      $('case-browser').scrollIntoView({behavior:'smooth',block:'start'});
+      $('error-filter').focus({preventScroll:true});
+    });
+    line.append(button, el('span', count.ids.size + ' cases · ' + count.results + ' results', 'subtle'));
+    $('patterns').append(line);
+  }
+  if (!patternCounts.size) $('patterns').append(el('p', 'No observed errors.', 'muted'));
+  function chooseCase(id) {
+    selected = id; drawList(); drawCase(); $('case-panel').scrollIntoView({behavior:'smooth',block:'start'});
+  }
+  function caseButton(id) {
+    const button = el('button', id + ' · ' + data.cases[id].video.title, 'case-button');
+    button.addEventListener('click', () => chooseCase(id)); return button;
+  }
+  function drawList() {
+    const q = $('search').value.toLowerCase(), pattern = $('error-filter').value;
+    const filtered = Object.values(data.cases).filter(c => (!q || (c.id + ' ' + c.video.title + ' ' + c.tags.join(' ')).toLowerCase().includes(q)) && (!pattern || caseRows(c.id).some(r => cats(r).includes(pattern))));
+    $('case-list').replaceChildren(); $('clear-filters').hidden = !q && !pattern;
+    $('case-count').textContent = filtered.length + ' cases shown across all configurations' + (pattern ? ' · Filter: ' + names[pattern] : '') + (q ? ' · Search: ' + q : '');
+    for (const c of filtered) {
+      const found = caseRows(c.id).filter(r => r?.grade?.graded), metadata = found.filter(r => Object.keys(r.grade.fields).length);
+      const tr = el('tr'); if (c.id === selected) tr.className = 'selected';
+      const first = el('td'); first.append(caseButton(c.id));
+      tr.append(first, el('td', expected(c)), el('td', found.filter(outcome).length + ' / ' + found.length, 'num'), el('td', metadata.filter(fieldsCorrect).length + ' / ' + metadata.length, 'num'));
+      $('case-list').append(tr);
+    }
+  }
+  function addMatrixRow(label, target, values, scores = []) {
+    const tr = el('tr'); tr.append(el('th', label, 'field'), el('td', target, 'target'));
+    values.forEach((value,i) => {const td = el('td', undefined, tone(scores[i]));td.append(el('div', fmt(value), 'cell-value'));tr.append(td);});
+    $('matrix-body').append(tr);
+  }
+  function inspect(variant, scroll = false) {
+    inspected = variant;
+    const row = rowMap.get(variant + '|' + selected);
+    $('inspection-title').textContent = 'Inspect · ' + variant;
+    $('inspection-output').textContent = pretty(row || {status:'not_run'});
+    $('requests').textContent = pretty((row?.call_keys || []).map(k => data.calls[k]));
+    if (scroll) {$('inspection').open = true; $('inspection').scrollIntoView({behavior:'smooth',block:'start'});}
+  }
+  function drawCase() {
+    const c = data.cases[selected]; $('case-panel').hidden = !c; if (!c) return;
+    const results = caseRows(selected), graded = results.filter(r => r?.grade?.graded);
+    $('case-id').textContent = selected; $('case-title').textContent = c.video.title;
+    $('expected').textContent = 'With supplied candidates: ' + expected(c) + ' · Catalog outcome: ' + c.labels.outcome + ' · Correct catalog IDs: ' + (c.labels.acceptable_matches?.filter(x => x.length).map(x => x.join(', ')).join(' OR ') || 'none required');
+    $('pool-warning').hidden = !retrievalMiss(c);
+    $('pool-warning').textContent = 'Retrieval miss: the verified match is absent from the ' + c.candidates.length + ' supplied candidates. Review is correct here. The frozen pool is shared; this does not test a model’s ability to search for the missing entry.';
+    $('case-tags').replaceChildren(...c.tags.map(t => el('span', t, 'pill neutral')));
+    $('case-performance').textContent = graded.filter(outcome).length + ' / ' + graded.length + ' correct outcomes · ' + graded.filter(fieldsCorrect).length + ' results with all graded metadata correct · ' + results.filter(r => !r).length + ' not run';
+    $('matrix-head').replaceChildren(); $('matrix-body').replaceChildren();
+    const header = el('tr'); header.append(el('th', 'Field', 'field'), el('th', 'Accepted target', 'target'));
+    for (const variant of variants) {
+      const th = el('th', undefined, 'config-head'); th.append(el('div', variant));
+      const button = el('button', 'Inspect output / requests'); button.addEventListener('click', () => inspect(variant, true)); th.append(button); header.append(th);
+    }
+    $('matrix-head').append(header);
+    addMatrixRow('Decision', expected(c), results.map(action), results.map(outcome));
+    addMatrixRow('Selected IDs', fmt(c.labels.acceptable_matches), results.map(r => r?.decision?.matches));
+    addMatrixRow('Decision valid', 'Must satisfy recording type and candidate constraints', results.map(r => r?.grade?.decision_valid));
+    addMatrixRow('Severity penalty', '0 for a correct outcome', results.map(r => r?.grade?.graded ? r.grade.severity_penalty + ' · ' + r.grade.severity_category : undefined));
+    const targets = {...c.labels.fields};
+    if (c.labels.video_type != null) targets.video_type = [c.labels.video_type];
+    if (c.labels.forbidden_original_song_names.length) targets.original_song_names_no_section_labels = {must_not_include:c.labels.forbidden_original_song_names};
+    const fields = [...new Set(['video_type','song_title','circle_name','arranger_names','vocalist_names','album_title','original_song_names', ...Object.keys(targets)])];
+    for (const field of fields) {
+      const key = field.endsWith('_no_section_labels') ? 'original_song_names' : field;
+      addMatrixRow(field, field in targets ? fmt(targets[field]) : 'Not graded', results.map(r => r?.extraction?.[key]), results.map(r => r?.grade?.fields?.[field]));
+    }
+    addMatrixRow('Stated reason', 'Public explanation; not separately graded', results.map(r => r?.decision?.reason));
+    addMatrixRow('Extraction notes', 'Public notes', results.map(r => r?.extraction?.extraction_notes));
+    addMatrixRow('Call status', 'ok', results.map(r => r?.status));
+    addMatrixRow('Cost / latency', 'Scenario totals', results.map(r => r ? '$' + r.cost_usd.toFixed(4) + ' / ' + r.elapsed_seconds.toFixed(2) + 's' : undefined));
+    const category = results.flatMap(cats).find(k => hypotheses[k]);
+    $('hypothesis').textContent = category ? 'Experiment hypothesis: ' + hypotheses[category] : 'Check general rules on fresh examples before treating a prompt change as an improvement.';
+    $('source').textContent = pretty({video:c.video,candidates:c.candidates,candidate_provenance:c.candidate_provenance,labels:c.labels});
+    inspect(inspected);
+  }
+  function stat(parent, value, label) {const e=el('div');e.append(el('strong',value),el('span',label));parent.append(e);}
+  function drawPair() {
+    const pairs = Object.keys(data.cases).map(id => ({id,a:rowMap.get($('left').value+'|'+id),b:rowMap.get($('right').value+'|'+id)}));
+    const scored = pairs.filter(p => p.a?.grade?.graded && p.b?.grade?.graded);
+    $('paired').replaceChildren();
+    stat($('paired'), scored.length, 'Shared graded cases');
+    stat($('paired'), scored.filter(p => !outcome(p.a) && outcome(p.b)).length, 'Outcome improvements in B');
+    stat($('paired'), scored.filter(p => outcome(p.a) && !outcome(p.b)).length, 'Outcome regressions in B');
+    stat($('paired'), scored.reduce((n,p) => n+p.b.grade.severity_penalty-p.a.grade.severity_penalty,0).toFixed(1), 'Total penalty change (B − A)');
+    let improved=0, regressed=0;
+    for(const p of scored) for(const [field,correct] of Object.entries(p.a.grade.fields)) {
+      if(!(field in p.b.grade.fields)) continue;
+      if(!correct && p.b.grade.fields[field]) improved++;
+      if(correct && !p.b.grade.fields[field]) regressed++;
+    }
+    stat($('paired'), improved+' / '+regressed, 'Metadata fields improved / regressed');
+    const mode=$('pair-filter').value;
+    $('pair-list').replaceChildren();
+    for (const p of pairs.filter(p => mode==='all' || mode==='errors'&&(cats(p.a).length||cats(p.b).length) || mode==='improved'&&outcome(p.a)===false&&outcome(p.b)===true || mode==='regressed'&&outcome(p.a)===true&&outcome(p.b)===false)) {
+      const tr=el('tr'), first=el('td');first.append(caseButton(p.id));
+      tr.append(first,el('td',action(p.a),tone(outcome(p.a))),el('td',action(p.b),tone(outcome(p.b))),el('td',[...new Set([...cats(p.a),...cats(p.b)])].map(k=>names[k]||k).join(' · ')||'None'));$('pair-list').append(tr);
+    }
+    const confusion=new Map();
+    for(const r of rows.filter(r=>r.variant===$('left').value && r.grade.graded && r.extraction)) {
+      const target=data.cases[r.case_id].labels.video_type;if(!target)continue;
+      const key=target+' → '+r.extraction.video_type;confusion.set(key,(confusion.get(key)||0)+1);
+    }
+    $('confusion').replaceChildren();
+    for(const [key,count] of [...confusion].sort((a,b)=>b[1]-a[1])) {
+      const [target,observed]=key.split(' → '),tr=el('tr');tr.append(el('td',target),el('td',observed,target!==observed?'wrong':''),el('td',count,'num'));$('confusion').append(tr);
+    }
+  }
+  for(const id of ['left','right','pair-filter']) $(id).addEventListener('change',drawPair);
+  $('search').addEventListener('input',drawList);$('error-filter').addEventListener('change',drawList);
+  $('clear-filters').addEventListener('click',()=>{$('search').value='';$('error-filter').value='';drawList();});
+  $('export-case').addEventListener('click',()=>{
+    const blob=new Blob([pretty({synthetic:data.summary.synthetic,case:data.cases[selected],results:caseRows(selected).filter(Boolean)})],{type:'application/json'});
+    const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=selected+'-all-configurations.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  });
+  for(const link of document.querySelectorAll('a[href^="#"]')) link.addEventListener('click',()=>{const target=$(link.hash.slice(1));if(target?.tagName==='DETAILS')target.open=true;});
+  if(location.hash) {const target=$(location.hash.slice(1));if(target?.tagName==='DETAILS')target.open=true;}
+  drawList();drawCase();drawPair();
 })();
 </script></body></html>

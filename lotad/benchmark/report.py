@@ -182,6 +182,25 @@ def mean(values: list[float]) -> float | None:
     return statistics.mean(values) if values else None
 
 
+def cache_summary(calls: list[dict[str, Any]]) -> dict[str, Any]:
+    """Separate token reuse from request hit rate and preserve unknown usage."""
+    known = [c["usage"] for c in calls if c.get("usage")]
+    uncached = sum(u.get("input_tokens", 0) for u in known)
+    reads = sum(u.get("cache_read_tokens", 0) for u in known)
+    writes = sum(u.get("cache_write_tokens", 0) for u in known)
+    total = uncached + reads + writes
+    return {
+        "calls": len(calls),
+        "calls_with_usage": len(known),
+        "calls_with_cache_reads": sum(u.get("cache_read_tokens", 0) > 0 for u in known),
+        "input_tokens": total,
+        "uncached_input_tokens": uncached,
+        "cache_read_tokens": reads,
+        "cache_write_tokens": writes,
+        "cache_read_fraction": reads / total if total else None,
+    }
+
+
 def summarize(rows: list[dict[str, Any]], calls: dict[str, Any]) -> list[dict[str, Any]]:
     groups = defaultdict(list)
     for row in rows:
@@ -192,6 +211,11 @@ def summarize(rows: list[dict[str, Any]], calls: dict[str, Any]) -> list[dict[st
         annotated = [g for g in graded if g["match_correct"] is not None]
         accepted = [g for g in graded if g["accepted"]]
         usages = [calls[key].get("usage", {}) for r in group for key in r["call_keys"]]
+        stage_calls: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in group:
+            for key in row["call_keys"]:
+                call = calls[key]
+                stage_calls[call.get("stage") or "unknown"].append(call)
         input_tokens = sum(
             u.get("input_tokens", 0)
             + u.get("cache_read_tokens", 0)
@@ -274,6 +298,9 @@ def summarize(rows: list[dict[str, Any]], calls: dict[str, Any]) -> list[dict[st
                     if input_tokens
                     else 0
                 ),
+                "cache_by_stage": {
+                    stage: cache_summary(found) for stage, found in sorted(stage_calls.items())
+                },
             }
         )
     return summaries
@@ -501,6 +528,10 @@ def report(
         "from the frozen pool requires review and is counted as a retrieval miss, separately "
         "from model match recall. Match accuracy covers only cases with an available correct "
         "candidate; false matches and false stubs are counted across all reviewed cases.</p>"
+        "<p><code>retrieval_misses</code> is a property of the frozen inputs, not a model error "
+        "count. Configurations completing the same cases have the same value. Candidates came "
+        "from archived results and limited historical-title searches; verified matches were "
+        "not deliberately removed.</p>"
         "<p>Explicitly annotated related-version selections remain strict false matches, "
         "but valid selections of those IDs receive the smaller version_mismatch penalty. "
         "This allowance never applies to unrelated recordings, invented IDs "
@@ -518,6 +549,11 @@ def report(
         "is counted in the JSON/CSV and conservatively reserved in physical spend. "
         "Latency includes provider caching and network effects. Candidate retrieval is frozen, "
         "and the rules comparator is not the complete production ingestion pipeline.</p>"
+        "<p><code>cache_read_fraction</code> means cached input tokens / all input tokens, "
+        "including writes. It is not the fraction of requests with a cache hit. "
+        '<a href="explorer.html#cache-panel">Inspect extraction and feedback separately</a>; '
+        "their token totals and calls with reads are also in <code>cache_by_stage</code> "
+        "in JSON/CSV. Zero reuse alone does not establish a configuration bug.</p>"
         + table
         + "".join(f'<img src="{name}" alt="{name}">' for name in images)
     )

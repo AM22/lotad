@@ -172,14 +172,26 @@ cache writes and billed output; reasoning is not charged twice. Caching is
 configured before trials but hits must be measured. Shared scenario costs are
 not additive physical experiment spend.
 
+`cache_read_fraction` is the share of input tokens read from cache, including
+uncached and cache-write tokens in the denominator. It is not a request hit rate.
+`cache_by_stage` separates extraction and feedback token totals, calls with reads,
+and calls with known usage. Inspect these before changing a cache configuration;
+a short reusable prefix can have no hits even when caching is enabled.
+
 The offline report includes rankings, cost/quality/severity charts, field-level
 scores, failure-pattern filters and a classification-confusion table. Paired
 comparisons show outcome improvements/regressions and metadata changes on
 shared graded cases. Different saved runs retain separate physical-call costs,
 even when request hashes match. Unequal coverage is explicitly identified.
 
-The explorer shows expected/observed fields, IDs, source inputs, frozen
-candidates, public output notes and exact saved request settings/usage/status.
+The explorer starts with a case list across all configurations. Selecting a case
+shows every configuration side by side, with expected/observed fields, IDs, public
+notes and individual saved requests/settings/usage/status. Its case export contains
+all available configuration results. A/B comparisons remain a secondary view.
+Error-pattern buttons filter the adjacent list with a visible status and clear
+control. Catalog truth and the action possible with the frozen pool are labeled
+separately; `retrieval_misses` counts fixed dataset coverage, not model mistakes.
+Source inputs, frozen candidates and retrieval provenance remain inspectable.
 Provider thinking content and authorization headers are excluded. Error patterns
 are observable differences; the model's stated reason suggests a hypothesis
 rather than proving causality. Prompt revisions still need regression checks and
