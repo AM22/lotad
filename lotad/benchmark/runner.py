@@ -17,7 +17,12 @@ from lotad.benchmark.matching import (
     validate_decision,
 )
 from lotad.benchmark.models import Case, Dataset, Decision, Extraction, Matrix, Variant, digest
-from lotad.benchmark.prompting import extraction_input, feedback_input, prompt_text
+from lotad.benchmark.prompting import (
+    extraction_input,
+    feedback_input,
+    feedback_prompt_text,
+    prompt_text,
+)
 from lotad.benchmark.providers import (
     ADAPTER_VERSION,
     Provider,
@@ -100,7 +105,11 @@ class Experiment:
         extraction: Extraction | None = None,
     ) -> dict[str, Any]:
         output = Extraction if name == "extraction" else Decision
-        system = prompt_text(variant.prompt if name == "extraction" else "feedback")
+        system = (
+            prompt_text(variant.prompt)
+            if name == "extraction"
+            else feedback_prompt_text(variant.prompt)
+        )
         user = extraction_input(case) if extraction is None else feedback_input(case, extraction)
         payload = build_request(
             variant.model,
@@ -184,7 +193,10 @@ async def run(
             "adapter": ADAPTER_VERSION,
             "matcher": MATCHER_VERSION,
             "grader": GRADER_VERSION,
-            "prompts": {p: digest(prompt_text(p)) for p in [*matrix.prompts, "feedback"]},
+            "prompts": {
+                **{p: digest(prompt_text(p)) for p in [*matrix.prompts, "feedback"]},
+                **{f"feedback/{p}": digest(feedback_prompt_text(p)) for p in matrix.prompts},
+            },
             "variants": [v.model_dump() for v in selected],
         }
         manifest_path = directory / "manifest.json"
