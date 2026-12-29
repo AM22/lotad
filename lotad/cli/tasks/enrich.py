@@ -10,8 +10,9 @@ import click
 import sqlalchemy as sa
 from rich.markup import escape
 
-from lotad.agents.feedback_extractor import MetadataProviderError, ingestion_extractor
-from lotad.agents.llm_extractor import MatchResult, VideoType
+from lotad.agents.ingestion_backend import ingestion_extractor
+from lotad.agents.openai_extractor import MetadataProviderError
+from lotad.agents.shared_extraction import MatchResult, VideoType
 from lotad.cli.tasks._group import tasks
 from lotad.cli.tasks._shared import _CONFIDENCE_COLOR, _get_data, console
 from lotad.config import get_settings

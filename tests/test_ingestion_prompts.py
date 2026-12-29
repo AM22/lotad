@@ -1,6 +1,6 @@
 import hashlib
 
-from lotad.agents.metadata_api import prompt_text
+from lotad.agents.shared_prompts import prompt_text
 
 
 def test_selected_prompt_revision_from_pr64():

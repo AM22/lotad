@@ -8,7 +8,7 @@ from typing import Any
 import click
 import sqlalchemy as sa
 
-from lotad.agents.llm_extractor import VideoClassification, VideoType
+from lotad.agents.shared_extraction import VideoClassification, VideoType
 from lotad.cli.tasks._shared import console
 from lotad.config import get_settings
 from lotad.db.models import playlist_songs as ps_table
