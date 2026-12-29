@@ -20,6 +20,7 @@ from lotad.agents.feedback_extractor import (
     catalog_candidate,
     ingestion_extractor,
 )
+from lotad.agents.feedback_repairs import FeedbackDecision
 from lotad.agents.llm_extractor import LLMExtractor, VideoClassification, VideoType
 from lotad.agents.metadata_contracts import Decision, Extraction
 from lotad.benchmark.models import Matrix
@@ -614,3 +615,170 @@ async def test_enrich_saves_all_feedback_outcomes_without_pipeline_writes(
     else:
         pipeline.assert_not_called()
         resolve.assert_not_called()
+
+
+def corrected_decision(field, value, **kwargs):
+    return FeedbackDecision(
+        action="review",
+        reason="Correct the supplied metadata first",
+        corrections=[
+            {"field": field, "value": value, "evidence": "Explicit supplied track credit"}
+        ],
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize("final_id", [2, 1])
+async def test_repair_retrieves_again_and_accepts_only_final_pool(
+    settings, tdb, respx_mock, final_id
+):
+    tdb.search_songs.side_effect = [
+        [SongDetail(id=1, name="Old title")],
+        [SongDetail(id=2, name="Correct title")],
+    ]
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extraction(song_title="Old title"))),
+            httpx.Response(200, json=completion(corrected_decision("song_title", "Correct title"))),
+            httpx.Response(
+                200,
+                json=completion(
+                    Decision(action="match", matches=[f"song:{final_id}"], reason="Final evidence")
+                ),
+            ),
+        ]
+    )
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert result.classification.song_title == "Correct title"
+    assert _enrichment_data(result)["llm_classification"]["song_title"] == "Correct title"
+    assert tdb.search_songs.await_args_list[0].args == ("Old title",)
+    assert tdb.search_songs.await_args_list[1].args == ("Correct title",)
+    evidence = json.loads(json.loads(route.calls[2].request.content)["input"][1]["content"])
+    assert [c["key"] for c in evidence["candidates"]] == ["song:2"]
+    assert (
+        result.llm_metadata["metadata_repair"]["original_extraction"]["song_title"] == "Old title"
+    )
+    if final_id == 2:
+        assert result.best_match.touhoudb_id == 2 and _can_auto_ingest(result)
+    else:
+        assert result.decision.action == "review" and result.best_match is None
+
+
+@pytest.mark.parametrize(
+    "field,value,repeat",
+    [
+        ("arranger_names", ["Yuutou"], True),
+        ("original_song_names", ["Source"], False),
+    ],
+)
+async def test_repaired_stub_metadata_reaches_manual_ingestion(
+    settings, tdb, respx_mock, field, value, repeat
+):
+    start = extraction(**{field: []})
+    respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(start)),
+            httpx.Response(200, json=completion(corrected_decision(field, value))),
+            httpx.Response(
+                200, json=completion(Decision(action="stub", reason="Supported recording"))
+            ),
+        ]
+    )
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert result.decision.action == "stub" and not _can_auto_ingest(result)
+    assert _enrichment_data(result)["llm_classification"][field] == value
+    assert result.llm_metadata["metadata_repair"]["retrieval_repeated"] == repeat
+    assert tdb.search_songs.await_count == (2 if repeat else 1)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("arranger_names", "Yuutou"),
+        ("is_original_composition", "false"),
+        ("video_type", None),
+    ],
+)
+async def test_invalid_correction_preserves_original_and_requires_review(
+    settings, tdb, respx_mock, field, value
+):
+    start = extraction()
+    route = responses(respx_mock, start, corrected_decision(field, value))
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert result.classification.song_title == start.song_title
+    assert result.classification.arranger_names == start.arranger_names
+    assert result.decision.action == "review" and not _can_auto_ingest(result)
+    assert result.llm_metadata["metadata_repair"]["status"] == "rejected"
+    assert route.call_count == 2
+
+
+async def test_duplicate_corrections_are_rejected(settings, tdb, respx_mock):
+    proposal = corrected_decision("song_title", "New")
+    proposal.corrections.append(proposal.corrections[0])
+    route = responses(respx_mock, extraction(), proposal)
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert result.llm_metadata["metadata_repair"]["status"] == "rejected"
+    assert route.call_count == 2 and not _can_auto_ingest(result)
+
+
+async def test_album_classification_can_be_repaired_without_auto_ingesting(
+    settings, tdb, respx_mock
+):
+    album = AlbumDetail(
+        id=7,
+        name="EP",
+        tracks=[
+            {"song": {"id": 11, "name": "One"}},
+            {"song": {"id": 12, "name": "Two"}},
+        ],
+    )
+    tdb.search_albums.return_value = [album]
+    start = extraction(
+        video_type="composite_tracks", album_title="EP", tracks=[{"title": "One"}, {"title": "Two"}]
+    )
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(start)),
+            httpx.Response(200, json=completion(corrected_decision("video_type", "full_album"))),
+            httpx.Response(
+                200,
+                json=completion(
+                    Decision(action="match", matches=["album:7"], reason="Complete EP")
+                ),
+            ),
+        ]
+    )
+    result = await find(FeedbackExtractor(settings, tdb))
+    assert result.video_type == VideoType.FULL_ALBUM and not _can_auto_ingest(result)
+    assert result.album_track_touhoudb_ids == [11, 12]
+    evidence = json.loads(json.loads(route.calls[1].request.content)["input"][1]["content"])
+    assert [t["title"] for t in evidence["album_tracklists"]["album:7"]] == ["One", "Two"]
+
+
+@pytest.mark.parametrize("failure", ["corrections", "truncated", "retrieval"])
+async def test_failed_final_revalidation_never_returns_a_match(settings, tdb, respx_mock, failure):
+    final = (
+        completion(corrected_decision("song_title", "Again"))
+        if failure == "corrections"
+        else completion(Decision(action="review", reason="Unknown"), status="incomplete")
+    )
+    respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extraction())),
+            httpx.Response(200, json=completion(corrected_decision("song_title", "Corrected"))),
+            httpx.Response(200, json=final),
+        ]
+    )
+    if failure == "retrieval":
+        tdb.search_songs.side_effect = [[], httpx.ReadTimeout("catalog failed")]
+    with pytest.raises(httpx.ReadTimeout if failure == "retrieval" else MetadataProviderError):
+        await find(FeedbackExtractor(settings, tdb))
+
+
+async def test_repairs_can_be_disabled(settings, tdb, respx_mock):
+    settings.ingestion_feedback_repairs = False
+    route = responses(respx_mock, extraction(), Decision(action="review", reason="Manual"))
+    result = await find(FeedbackExtractor(settings, tdb))
+    payload = json.loads(route.calls[1].request.content)
+    assert "corrections" not in payload["text"]["format"]["schema"]["properties"]
+    assert result.llm_metadata["metadata_repair"] == {"enabled": False}

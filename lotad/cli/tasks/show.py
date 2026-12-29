@@ -128,6 +128,12 @@ def _render_ingest_failed_section(
                 f"{escape(str(metadata.get('effort', '?')))}"
             )
             context = metadata.get("comment_context") or {}
+            repair = metadata.get("metadata_repair") or {}
+            if repair.get("status"):
+                lines.append(
+                    f"  Metadata repair: {escape(str(repair['status']))} "
+                    f"{escape(', '.join(repair.get('fields', [])))}"
+                )
             if context.get("requested"):
                 lines.append(
                     f"  Comments: {escape(str(context.get('status', '?')))} "

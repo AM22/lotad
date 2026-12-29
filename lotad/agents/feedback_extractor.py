@@ -14,6 +14,12 @@ from typing import TYPE_CHECKING, Any, TypeVar
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from lotad.agents.feedback_repairs import (
+    RETRIEVAL_FIELDS,
+    FeedbackDecision,
+    apply_corrections,
+    correction_prompt,
+)
 from lotad.agents.llm_extractor import (
     CandidateMatch,
     LLMExtractor,
@@ -409,13 +415,54 @@ class FeedbackExtractor(LLMExtractor):
                 client, extraction_prompt, video
             )
             candidates, details, searches = await self._candidates(extracted, conn, video)
-            decision, decision_meta = await self._call(
+            initial: Decision
+            initial, decision_meta = await self._call(
                 client,
                 "feedback",
-                feedback_prompt,
-                feedback_input(video, extracted, candidates),
-                Decision,
+                correction_prompt(feedback_prompt)
+                if self._settings.ingestion_feedback_repairs
+                else feedback_prompt,
+                self._feedback_evidence(video, extracted, candidates, details),
+                FeedbackDecision if self._settings.ingestion_feedback_repairs else Decision,
             )
+            stages = [*extraction_stages, decision_meta]
+            repair: dict[str, Any] = {"enabled": self._settings.ingestion_feedback_repairs}
+            decision = Decision.model_validate(initial.model_dump(exclude={"corrections"}))
+            if isinstance(initial, FeedbackDecision) and initial.corrections:
+                repair.update(
+                    original_extraction=extracted.model_dump(),
+                    proposal=initial.model_dump(),
+                    initial_searches=searches,
+                    initial_candidates=[c.model_dump() for c in candidates],
+                )
+                try:
+                    corrected, changed = apply_corrections(extracted, initial.corrections)
+                except ValueError as exc:
+                    repair.update(status="rejected", error=str(exc))
+                    decision = Decision(
+                        action="review", reason="Rejected invalid metadata corrections"
+                    )
+                else:
+                    repair.update(status="applied" if changed else "no_change", fields=changed)
+                    if changed:
+                        extracted = corrected
+                        repair["corrected_extraction"] = extracted.model_dump()
+                        repair["retrieval_repeated"] = bool(RETRIEVAL_FIELDS.intersection(changed))
+                        if repair["retrieval_repeated"]:
+                            candidates, details, searches = await self._candidates(
+                                extracted, conn, video
+                            )
+                        decision, final_meta = await self._call(
+                            client,
+                            "feedback_after_correction",
+                            feedback_prompt
+                            + "\nThe supplied extraction incorporates one validated "
+                            "correction pass. Return a final decision without further corrections; "
+                            "unresolved metadata problems require review.",
+                            self._feedback_evidence(video, extracted, candidates, details),
+                            Decision,
+                        )
+                        stages.append(final_meta)
         proposed = decision.model_dump()
         try:
             validate_selection(candidates, extracted, decision)
@@ -441,8 +488,9 @@ class FeedbackExtractor(LLMExtractor):
                 "effort": self._settings.openai_reasoning_effort,
                 "max_output_tokens": self._settings.ingestion_max_output_tokens,
                 "prompt_cache": self._settings.ingestion_prompt_cache,
-                "stages": [*extraction_stages, decision_meta],
+                "stages": stages,
                 "comment_context": comment_context,
+                "metadata_repair": repair,
                 "searches": searches,
                 "candidates": [c.model_dump() for c in candidates],
                 "proposed_decision": proposed,
@@ -471,6 +519,28 @@ class FeedbackExtractor(LLMExtractor):
             if isinstance(selected, AlbumDetail):
                 result.album_track_touhoudb_ids = [t.song.id for t in selected.tracks if t.song]
         return result
+
+    @staticmethod
+    def _feedback_evidence(
+        video: Video,
+        extracted: Extraction,
+        candidates: list[Candidate],
+        details: dict[str, SongDetail | AlbumDetail],
+    ) -> str:
+        evidence = json.loads(feedback_input(video, extracted, candidates))
+        # Keep live album evidence out of the frozen benchmark candidate contract.
+        evidence["album_tracklists"] = {
+            key: [
+                {
+                    "id": track.song.id if track.song else None,
+                    "title": track.song.name if track.song else None,
+                }
+                for track in detail.tracks
+            ]
+            for key, detail in details.items()
+            if isinstance(detail, AlbumDetail)
+        }
+        return json.dumps(evidence, ensure_ascii=False)
 
     @staticmethod
     def _display_candidate(detail: SongDetail | AlbumDetail) -> CandidateMatch:
