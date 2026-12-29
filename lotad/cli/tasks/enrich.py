@@ -9,6 +9,7 @@ from typing import Any
 import click
 import sqlalchemy as sa
 from rich.markup import escape
+from sqlalchemy import Connection
 
 from lotad.agents.ingestion_backend import ingestion_extractor
 from lotad.agents.openai_extractor import MetadataProviderError
@@ -16,7 +17,7 @@ from lotad.agents.shared_extraction import MatchResult, VideoType
 from lotad.cli.tasks._group import tasks
 from lotad.cli.tasks._shared import _CONFIDENCE_COLOR, _get_data, console
 from lotad.config import get_settings
-from lotad.db.models import TaskType
+from lotad.db.models import TaskStatus, TaskType
 from lotad.db.models import playlist_songs as ps_table
 from lotad.db.models import youtube_videos as yt_table
 from lotad.db.session import get_engine
@@ -27,13 +28,25 @@ from lotad.tasks import manager
 
 
 @tasks.command("enrich")
-@click.option("--id", "task_id", default=None, type=int, help="Enrich a specific task ID.")
+@click.option(
+    "--id",
+    "task_id",
+    default=None,
+    type=click.IntRange(min=1),
+    help="Enrich a specific open task ID.",
+)
 @click.option(
     "--all",
     "enrich_all",
     is_flag=True,
     default=False,
-    help="Enrich all unenriched INGEST_FAILED tasks (respects --limit).",
+    help="Select open unenriched INGEST_FAILED tasks (default limit: 50).",
+)
+@click.option(
+    "--reenrich",
+    is_flag=True,
+    default=False,
+    help="Also select already-enriched tasks and prior failures. Implies --all; open tasks only.",
 )
 @click.option(
     "--dry-run",
@@ -44,9 +57,9 @@ from lotad.tasks import manager
 @click.option(
     "--limit",
     default=None,
-    type=int,
+    type=click.IntRange(min=0),
     show_default=True,
-    help="Max tasks to process. Implies --all when given without --id.",
+    help="Max tasks (default: 50; 0 means no limit). Implies --all without --id.",
 )
 @click.option(
     "--verbose",
@@ -56,22 +69,30 @@ from lotad.tasks import manager
     help="Show full exception class name and stack trace on errors.",
 )
 def tasks_enrich(
-    task_id: int | None, enrich_all: bool, dry_run: bool, limit: int | None, verbose: bool
+    task_id: int | None,
+    enrich_all: bool,
+    dry_run: bool,
+    limit: int | None,
+    verbose: bool,
+    reenrich: bool,
 ) -> None:
     """Run LLM matching on INGEST_FAILED tasks to find TouhouDB matches."""
     # --limit alone implies --all (it already caps the scope)
-    if limit is not None and not task_id:
+    if task_id and enrich_all:
+        raise click.UsageError("Use either --id or --all, not both.")
+    if (limit is not None or reenrich) and not task_id:
         enrich_all = True
     if not task_id and not enrich_all:
-        console.print("[yellow]Specify --id ID, --all, or --limit N.[/yellow]")
+        console.print("[yellow]Specify --id ID, --all, --reenrich, or --limit N.[/yellow]")
         raise click.Abort() from None
     asyncio.run(
         _run_enrich(
             task_id=task_id,
             enrich_all=enrich_all,
             dry_run=dry_run,
-            limit=limit or 50,
+            limit=50 if limit is None else None if limit == 0 else limit,
             verbose=verbose,
+            reenrich=reenrich,
         )
     )
 
@@ -117,6 +138,16 @@ def _identify_service(exc: Exception) -> str:
     return type(exc).__module__.split(".")[0].upper() or "UNKNOWN"
 
 
+def _video_for_task(conn: Connection, task: Any) -> Any | None:
+    if task["related_video_id"] is None:
+        return None
+    return (
+        conn.execute(sa.select(yt_table).where(yt_table.c.id == task["related_video_id"]))
+        .mappings()
+        .one_or_none()
+    )
+
+
 def _enrichment_data(result: MatchResult) -> dict[str, Any]:
     # Replace both fields so a new review/stub/exclude cannot expose an older accepted match.
     return {
@@ -139,8 +170,9 @@ async def _run_enrich(
     task_id: int | None,
     enrich_all: bool,
     dry_run: bool,
-    limit: int,
+    limit: int | None,
     verbose: bool = False,
+    reenrich: bool = False,
 ) -> None:
     settings = get_settings()
     engine = get_engine()
@@ -154,12 +186,17 @@ async def _run_enrich(
             if str(task_row["task_type"]) != TaskType.INGEST_FAILED:
                 console.print(f"[red]Task #{task_id} is not an INGEST_FAILED task.[/red]")
                 return
+            if str(task_row["status"]) != TaskStatus.OPEN:
+                console.print(f"[yellow]Task #{task_id} is not open; skipping enrichment.[/yellow]")
+                return
             task_rows = [task_row]
         else:
-            task_rows = manager.list_unenriched_ingest_failed(conn, limit=limit)
+            task_rows = manager.list_ingest_failed_for_enrichment(
+                conn, limit=limit, reenrich=reenrich
+            )
 
     if not task_rows:
-        console.print("[green]No unenriched INGEST_FAILED tasks found.[/green]")
+        console.print("[green]No eligible open INGEST_FAILED tasks found.[/green]")
         return
 
     if not dry_run:
@@ -181,6 +218,22 @@ async def _run_enrich(
     total = len(task_rows)
     console.print(f"Enriching {total} INGEST_FAILED task(s)...\n")
 
+    if dry_run:
+        # Input preview must not even construct provider/YouTube clients or open HTTP caches.
+        with engine.connect() as conn:
+            for task in task_rows:
+                video = _video_for_task(conn, task)
+                if video is None:
+                    console.print(f"  #{task['id']} — skipped (no video row)")
+                    continue
+                console.print(f"  #{task['id']} — dry-run: would call LLM")
+                console.print(
+                    f"  Input: title={video.get('title', '?')!r} "
+                    f"duration={video.get('duration_seconds')}s "
+                    f"is_album_hint={_get_data(task).get('is_album', False)}"
+                )
+        return
+
     auto_ingested = 0
     awaiting_review = 0
     unmatched = 0
@@ -198,30 +251,11 @@ async def _run_enrich(
             short_title = title[:45] + "..." if len(title) > 48 else title
 
             with engine.connect() as conn:
-                video_row: Any = None
-                if task_row["related_video_id"] is not None:
-                    video_row = (
-                        conn.execute(
-                            sa.select(yt_table).where(yt_table.c.id == task_row["related_video_id"])
-                        )
-                        .mappings()
-                        .one_or_none()
-                    )
+                video_row = _video_for_task(conn, task_row)
 
             if video_row is None:
                 console.print(
                     f"[{i}/{total}] #{tid}  {short_title!r}  — [red]skipped (no video row)[/red]"
-                )
-                continue
-
-            if dry_run:
-                console.print(
-                    f"[{i}/{total}] #{tid}  {short_title!r}  — [dim]dry-run: would call LLM[/dim]"
-                )
-                console.print(
-                    f"  Input: title={video_row.get('title', '?')!r}  "
-                    f"duration={video_row.get('duration_seconds')}s  "
-                    f"is_album_hint={data.get('is_album', False)}"
                 )
                 continue
 
