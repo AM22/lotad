@@ -7,7 +7,12 @@ from typing import Any
 
 from lotad.benchmark.matching import available_matches, expected_action
 from lotad.benchmark.models import Dataset, Decision, Extraction
-from lotad.benchmark.prompting import extraction_input, feedback_input, prompt_text
+from lotad.benchmark.prompting import (
+    extraction_input,
+    feedback_input,
+    feedback_prompt_text,
+    prompt_text,
+)
 from lotad.benchmark.report import report
 from lotad.benchmark.runner import evidence_hash, write_json
 
@@ -111,6 +116,7 @@ def make_demo(dataset: Dataset, output: Path) -> dict[str, Any]:
             elif mistake == "truncated":
                 status = "truncated"
             calls: list[dict[str, Any]] = []
+            prompt = "simplified" if "simplified" in variant else "legacy_corrected"
             for stage in ["extraction", "feedback"]:
                 if stage == "feedback" and status == "truncated":
                     continue
@@ -136,12 +142,10 @@ def make_demo(dataset: Dataset, output: Path) -> dict[str, Any]:
                         "model": variant,
                         "max_tokens": 4096,
                         "thinking": {"type": "disabled"},
-                        "system": prompt_text(
-                            "feedback"
+                        "system": (
+                            feedback_prompt_text(prompt)
                             if stage == "feedback"
-                            else "simplified"
-                            if "simplified" in variant
-                            else "legacy_corrected"
+                            else prompt_text(prompt)
                         ),
                         "messages": [
                             {

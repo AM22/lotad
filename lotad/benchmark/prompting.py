@@ -7,11 +7,22 @@ from importlib.resources import files
 
 from lotad.benchmark.models import Candidate, Case, Extraction, candidate_key
 
+EXTRACTION_PROMPTS = {"legacy_corrected", "simplified", "simplified_old"}
+
 
 def prompt_text(name: str) -> str:
-    if name not in {"legacy_corrected", "simplified", "feedback"}:
+    if name not in {*EXTRACTION_PROMPTS, "feedback", "simplified_feedback"}:
         raise ValueError(f"Unknown prompt: {name}")
-    return files("lotad.benchmark").joinpath("prompts", name + ".txt").read_text()
+    return files("lotad.benchmark").joinpath("prompts", name + ".txt").read_text(encoding="utf-8")
+
+
+def feedback_prompt_text(extraction_prompt: str) -> str:
+    if extraction_prompt not in EXTRACTION_PROMPTS:
+        raise ValueError(f"Unknown extraction prompt: {extraction_prompt}")
+    base = prompt_text("feedback")
+    if extraction_prompt == "simplified":
+        return base + "\n" + prompt_text("simplified_feedback")
+    return base
 
 
 def extraction_input(case: Case) -> str:

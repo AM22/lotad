@@ -75,7 +75,8 @@ feedback receives the same frozen pool and may reject the proposed identity.
 The legacy prompt derives from production at commit
 `da097391bdd3c86243f9eb54189fea401e4f4cab`, with corrections for source-theme versus
 recording boundaries, previews, originals and unsupported translations.
-The simplified prompt retains the same evidence hierarchy and schema. The
+The original simplified prompt is preserved unchanged as `simplified_old`.
+`simplified` now contains the revised extraction guidance described below. The
 baseline is a controlled rerun; archived predictions lack comparable model,
 usage and stop-reason metadata.
 
@@ -86,6 +87,34 @@ The rules comparator (`fixed-pool-v2`) uses title/circle/album/duration similari
 omits unknown dimensions, and requires score ≥ .8 and margin ≥ .08. It never
 proposes stubs, so its conservative stub recall is zero. It is an explicit
 comparison policy rather than a copy of production ingestion.
+
+### Simplified prompt comparison
+
+`matrix-simplified-comparison.json` keeps the same model IDs, efforts, thinking
+controls, versioned prices, token cap and caching settings. It crosses only
+`simplified_old` and `simplified` with both rules and feedback: 24 variants, with
+each extraction reused by its two matching arms. The original `matrix.json`
+continues to select corrected legacy and the current simplified prompt.
+
+The old condition uses the original extraction and feedback text unchanged.
+The revised extraction distinguishes complete releases (including EPs), album
+subsets, continuous medleys and previews; grounds music credits in authorship
+evidence; separates aliases and affiliations without blanket punctuation
+stripping; and checks consistency between titles, roles and classification.
+
+The revised feedback condition appends `simplified_feedback.txt` to the shared
+`feedback.txt`. This adds candidate-aware guidance for minor album typos versus
+creator/version conflicts, credit roles and release completeness. It is part of
+the revised prompt condition, not a third matrix prompt. Feedback still returns
+only a decision: no metadata repair, extra retrieval or additional model calls.
+The rules comparison isolates extraction-prompt effects; the feedback comparison
+tests the combined extraction and matching instructions, not either change alone.
+
+Manifests hash both extraction prompts and the effective feedback text per
+condition. Revised prompts require a fresh run directory; saved results remain
+available for offline reporting. Source evidence, candidate pools, labels and
+scoring are unchanged. These hypotheses came from reviewing this corpus, so a
+score improvement here needs confirmation on fresh held-out examples.
 
 ## Ground truth and grading
 
