@@ -103,10 +103,13 @@ evidence; separates aliases and affiliations without blanket punctuation
 stripping; and checks consistency between titles, roles and classification.
 
 The revised feedback condition appends `simplified_feedback.txt` to the shared
-`feedback.txt`. This adds candidate-aware guidance for minor album typos versus
-creator/version conflicts, credit roles and release completeness. It is part of
-the revised prompt condition, not a third matrix prompt. Feedback still returns
-only a decision: no metadata repair, extra retrieval or additional model calls.
+`feedback.txt`. This weighs possible typos or copied/mislabeled credits across
+fields against genuinely different identities, using corroborating candidate
+evidence. Missing catalog detail is unknown rather than a contradiction. Extraction
+uses only supplied video evidence; an upload presented as a whole album/EP does
+not need external tracklist verification to qualify as `full_album`. The addendum
+is part of the revised prompt condition, not a third matrix prompt. Feedback still
+returns only a decision: no metadata repair, extra retrieval or additional model calls.
 The rules comparison isolates extraction-prompt effects; the feedback comparison
 tests the combined extraction and matching instructions, not either change alone.
 

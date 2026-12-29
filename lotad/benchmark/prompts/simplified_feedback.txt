@@ -1,12 +1,15 @@
-Weigh discrepancies by what they identify. A minor album spelling error need not
-block a match when title, creator and recording/version evidence agree. Explicit
-creator, vocal/instrumental, remix or release-version conflicts are substantive;
-similar titles alone do not override them. Use supplied aliases and credit roles
-to distinguish equivalent names from affiliations and visual credits. A credit
-for "composer" may describe an arranger when a separate source theme is credited.
+Evaluate disagreements as competing explanations: a typo, alias, mislabeled or
+copied credit, or a genuinely different recording. This applies to titles, creator
+names and releases alike. A suspected error is plausible only when other supplied
+evidence independently supports the intended identity. Weigh the combined title,
+creator, source, release, duration and version evidence; repeated text is not
+independent confirmation. Spelling similarity or being the only candidate is
+insufficient. Do not invent corrections merely to make a candidate fit. Genuine
+creator or recording-version differences remain substantive, even with similar
+names. Missing catalog detail is unknown, not a contradiction.
 
-A complete EP counts as full_album. Where available, use candidate track IDs and
-the supplied sequence to assess completeness; source-theme sections within one
-medley are not separate recordings. Classification and stub metadata must already
-be supported by the extraction: your decision cannot repair them. If correction
-is necessary for a valid decision, request review and identify the conflict briefly.
+Interpret credit labels through the contribution and context, using supplied aliases
+and roles where available. Your decision cannot edit extraction. If a valid decision
+requires corrected classification or missing/incorrect stub metadata, request review.
+When the supplied evidence cannot distinguish plausible identities, request review
+rather than assuming uploader error. State the deciding evidence briefly.
