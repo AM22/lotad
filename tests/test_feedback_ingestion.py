@@ -21,7 +21,8 @@ from lotad.agents.openai_extractor import (
     OpenAIExtractor,
     catalog_candidate,
 )
-from lotad.agents.shared_contracts import Decision, Extraction
+from lotad.agents.shared_contracts import Decision
+from lotad.agents.shared_contracts import IngestionExtraction as Extraction
 from lotad.agents.shared_extraction import VideoClassification, VideoType
 from lotad.benchmark.models import Matrix
 from lotad.benchmark.providers import build_request
@@ -271,7 +272,7 @@ async def test_live_feedback_uses_winning_request_and_overrides_candidate_order(
 ):
     from pathlib import Path
 
-    from lotad.agents.shared_prompts import prompt_text
+    from lotad.agents.shared_prompts import ingestion_prompt_text as prompt_text
 
     tdb.search_songs.return_value = [
         SongDetail(id=1, name="Source theme", songType="Original", artistString="ZUN"),
@@ -508,7 +509,7 @@ async def test_custom_prompts_are_explicit_and_hashed(settings, tdb, respx_mock,
 
 @pytest.mark.parametrize("action", ["review", "exclude"])
 def test_preview_wizard_does_not_offer_or_accept_stub_creation(monkeypatch, action):
-    classification = VideoClassification(video_type=VideoType.PREVIEW).model_dump(mode="json")
+    classification = VideoClassification(video_type=VideoType.EXCERPT).model_dump(mode="json")
     data = {
         "llm_classification": classification,
         "llm_match": {
@@ -566,6 +567,7 @@ async def test_enrich_saves_all_feedback_outcomes_without_pipeline_writes(
     task = {
         "id": 1,
         "task_type": "INGEST_FAILED",
+        "status": "OPEN",
         "related_video_id": 2,
         "data": {"playlist_db_id": 3},
     }

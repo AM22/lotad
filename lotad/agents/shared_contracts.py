@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Outcome = Literal["match", "stub", "review", "exclude"]
 
@@ -21,8 +21,7 @@ class Track(Record):
     timestamp_seconds: int | None = None
 
 
-class Extraction(Record):
-    video_type: Literal["single_song", "full_album", "composite_tracks", "preview", "unknown"]
+class ExtractionFields(Record):
     confidence_in_classification: Literal["HIGH", "MEDIUM", "LOW"]
     song_title: str | None = None
     circle_name: str | None = None
@@ -38,6 +37,23 @@ class Extraction(Record):
     tracks: list[Track] = Field(default_factory=list)
     is_original_composition: bool | None = None
     extraction_notes: str | None = None
+
+
+class Extraction(ExtractionFields):
+    """Frozen benchmark vocabulary, including the historical preview token."""
+
+    video_type: Literal["single_song", "full_album", "composite_tracks", "preview", "unknown"]
+
+
+class IngestionExtraction(ExtractionFields):
+    """Production vocabulary distinguishes excerpts from complete music-video recordings."""
+
+    video_type: Literal["single_song", "full_album", "composite_tracks", "excerpt", "unknown"]
+
+    @field_validator("video_type", mode="before")
+    @classmethod
+    def legacy_preview(cls, value: Any) -> Any:
+        return "excerpt" if value == "preview" else value
 
 
 class Video(Record):
@@ -109,7 +125,7 @@ def strict_schema(model: type[BaseModel]) -> dict[str, Any]:
     return schema
 
 
-def stub_ready(extraction: Extraction | None) -> bool:
+def stub_ready(extraction: Extraction | IngestionExtraction | None) -> bool:
     """Minimum proposal payload; catalog absence is separately verified in gold labels."""
     return bool(
         extraction
@@ -122,13 +138,13 @@ def stub_ready(extraction: Extraction | None) -> bool:
 
 
 def validate_selection(
-    candidates: list[Candidate], extraction: Extraction, decision: Decision
+    candidates: list[Candidate], extraction: Extraction | IngestionExtraction, decision: Decision
 ) -> None:
     allowed = {f"{c.entity_type}:{c.id}" for c in candidates}
     if not set(decision.matches) <= allowed:
         raise ValueError("Feedback selected an ID outside the supplied candidate pool")
-    if decision.action == "match" and extraction.video_type in {"preview", "unknown"}:
-        raise ValueError("Preview/unknown cannot be automatically ingested")
+    if decision.action == "match" and extraction.video_type in {"preview", "excerpt", "unknown"}:
+        raise ValueError("Excerpts/unknown cannot be automatically ingested")
     if decision.action == "stub" and not stub_ready(extraction):
         raise ValueError("Stub proposal needs a single title, creator and source/original evidence")
     if decision.action != "match":
