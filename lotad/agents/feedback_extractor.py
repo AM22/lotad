@@ -324,6 +324,7 @@ class FeedbackExtractor(LLMExtractor):
         if extracted.video_type == "preview":
             return [], details, searches
         filters = await self._artist_filters(extracted, conn)
+        queries: list[tuple[str, str | None]]
         if extracted.video_type == "composite_tracks":
             queries = [("song", t.title) for t in extracted.tracks]
         elif extracted.video_type == "single_song":
