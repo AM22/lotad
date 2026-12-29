@@ -105,6 +105,127 @@ async def find(extractor):
     )
 
 
+def comment_request(**changes):
+    value = {
+        "type": "function_call",
+        "call_id": "comments-1",
+        "name": "request_more_context",
+        "arguments": json.dumps({"reason": "Source theme is missing"}),
+    }
+    value.update(changes)
+    return completion(extraction(), output=[value])
+
+
+async def test_requested_comments_reach_extraction_and_feedback(settings, tdb, respx_mock):
+    youtube = SimpleNamespace(get_video_comments=MagicMock(return_value=["Source is KAGE"]))
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=comment_request()),
+            httpx.Response(200, json=completion(extraction(original_song_names=["KAGE"]))),
+            httpx.Response(200, json=completion(Decision(action="stub", reason="Source supplied"))),
+        ]
+    )
+    result = await find(FeedbackExtractor(settings, tdb, youtube_client=youtube))
+    youtube.get_video_comments.assert_called_once_with("abcdefghijk", max_results=15)
+    first, second, feedback = [json.loads(c.request.content) for c in route.calls]
+    assert first["tools"][0]["name"] == "request_more_context"
+    assert first["tool_choice"] == "auto" and first["parallel_tool_calls"] is False
+    assert second["tool_choice"] == "none"
+    assert second["input"][-2]["call_id"] == second["input"][-1]["call_id"] == "comments-1"
+    assert json.loads(second["input"][-1]["output"])["comments"] == ["Source is KAGE"]
+    assert json.loads(feedback["input"][1]["content"])["video"]["comments"] == ["Source is KAGE"]
+    assert result.classification.original_song_names == ["KAGE"]
+    assert len(result.llm_metadata["stages"]) == 3
+    assert result.llm_metadata["comment_context"]["comments"] == ["Source is KAGE"]
+    assert result.llm_metadata["comment_context"]["requested"] is True
+
+
+@pytest.mark.parametrize("gate", ["sufficient", "disabled", "no_video_id", "not_requested"])
+async def test_comments_do_not_add_calls_when_unneeded(settings, tdb, respx_mock, gate):
+    youtube = SimpleNamespace(get_video_comments=MagicMock())
+    settings.ingestion_fetch_comments = gate != "disabled"
+    route = responses(respx_mock, extraction(), Decision(action="review", reason="Unknown"))
+    result = await FeedbackExtractor(settings, tdb, youtube_client=youtube).find_match(
+        title="Recording",
+        description="Title: Recording\nCircle: Creator\nOriginal: Source"
+        if gate == "sufficient"
+        else "",
+        duration_seconds=300,
+        youtube_video_id=None if gate == "no_video_id" else "abcdefghijk",
+    )
+    assert route.call_count == 2
+    youtube.get_video_comments.assert_not_called()
+    payload = json.loads(route.calls[0].request.content)
+    assert ("tools" in payload) == (gate == "not_requested")
+    assert result.llm_metadata["comment_context"]["requested"] is False
+
+
+@pytest.mark.parametrize("failure", ["unavailable", "timeout", "exception"])
+async def test_comment_failure_finishes_with_explicit_empty_context(
+    settings, tdb, respx_mock, monkeypatch, failure
+):
+    youtube = SimpleNamespace(get_video_comments=MagicMock(return_value=[]))
+    if failure == "exception":
+        youtube.get_video_comments.side_effect = RuntimeError("Network failed")
+    elif failure == "timeout":
+        monkeypatch.setattr("lotad.agents.feedback_extractor.COMMENT_TIMEOUT_SECONDS", 0)
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=comment_request()),
+            httpx.Response(200, json=completion(extraction())),
+            httpx.Response(200, json=completion(Decision(action="review", reason="Insufficient"))),
+        ]
+    )
+    result = await find(FeedbackExtractor(settings, tdb, youtube_client=youtube))
+    assert route.call_count == 3 and not _can_auto_ingest(result)
+    assert result.llm_metadata["comment_context"]["comments"] == []
+    assert result.llm_metadata["comment_context"]["status"] == (
+        "timeout" if failure == "timeout" else "unavailable"
+    )
+
+
+@pytest.mark.parametrize("failure", ["unknown_tool", "extra_args", "repeated", "truncated"])
+async def test_invalid_comment_calls_stop_before_catalog_decisions(
+    settings, tdb, respx_mock, failure
+):
+    youtube = SimpleNamespace(get_video_comments=MagicMock(return_value=["Evidence"]))
+    first = comment_request()
+    if failure == "unknown_tool":
+        first = comment_request(name="arbitrary_query")
+    elif failure == "extra_args":
+        first = comment_request(arguments=json.dumps({"reason": "missing", "video_id": "other"}))
+    elif failure == "truncated":
+        first["status"] = "incomplete"
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[httpx.Response(200, json=first), httpx.Response(200, json=comment_request())]
+    )
+    with pytest.raises(MetadataProviderError):
+        await find(FeedbackExtractor(settings, tdb, youtube_client=youtube))
+    assert route.call_count == (2 if failure == "repeated" else 1)
+    assert youtube.get_video_comments.call_count == (1 if failure == "repeated" else 0)
+    tdb.search_songs.assert_not_called()
+
+
+async def test_comment_context_is_bounded_and_reasoning_is_not_persisted(settings, tdb, respx_mock):
+    settings.openai_reasoning_effort = "low"
+    youtube = SimpleNamespace(get_video_comments=MagicMock(return_value=["x" * 5000] * 20))
+    first = comment_request()
+    first["output"].insert(0, {"type": "reasoning", "encrypted_content": "INTERNAL_STATE"})
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=first),
+            httpx.Response(200, json=completion(extraction())),
+            httpx.Response(200, json=completion(Decision(action="review", reason="Unknown"))),
+        ]
+    )
+    result = await find(FeedbackExtractor(settings, tdb, youtube_client=youtube))
+    comments = result.llm_metadata["comment_context"]["comments"]
+    assert sum(map(len, comments)) == 12000 and max(map(len, comments)) == 2000
+    assert json.loads(route.calls[0].request.content)["include"] == ["reasoning.encrypted_content"]
+    assert b"INTERNAL_STATE" in route.calls[1].request.content
+    assert "INTERNAL_STATE" not in result.model_dump_json()
+
+
 async def test_live_feedback_uses_winning_request_and_overrides_candidate_order(
     settings, tdb, respx_mock
 ):
@@ -353,6 +474,9 @@ def test_preview_wizard_does_not_offer_or_accept_stub_creation(monkeypatch, acti
         "llm_match": {
             "classification": classification,
             "decision": {"action": action, "reason": "XFD"},
+            "llm_metadata": {
+                "comment_context": {"requested": True, "status": "unavailable", "comments": []}
+            },
         },
     }
     stub = AsyncMock()
@@ -372,6 +496,7 @@ def test_preview_wizard_does_not_offer_or_accept_stub_creation(monkeypatch, acti
     _render_ingest_failed_section(lines, data, None, {"llm_enriched_at": None}, 1)
     assert "Recommendation: " + action in "\n".join(lines)
     assert "to insert stub" not in "\n".join(lines)
+    assert "Comments: unavailable (0 supplied)" in "\n".join(lines)
 
 
 @pytest.mark.parametrize("action", ["match", "review", "stub", "exclude", "http429"])

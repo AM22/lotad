@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     openai_reasoning_effort: Literal["none", "low", "medium", "high"] = "none"
     ingestion_max_output_tokens: int = Field(default=4096, ge=256, le=32768)
     ingestion_prompt_cache: bool = True
+    ingestion_fetch_comments: bool = True
     ingestion_extraction_prompt_path: Path | None = None
     ingestion_feedback_prompt_path: Path | None = None
     anthropic_model: str = Field(

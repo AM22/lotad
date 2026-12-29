@@ -127,6 +127,12 @@ def _render_ingest_failed_section(
                 f"  Model: {escape(str(metadata.get('model', '?')))} / "
                 f"{escape(str(metadata.get('effort', '?')))}"
             )
+            context = metadata.get("comment_context") or {}
+            if context.get("requested"):
+                lines.append(
+                    f"  Comments: {escape(str(context.get('status', '?')))} "
+                    f"({len(context.get('comments', []))} supplied)"
+                )
         lines.append("")
     if decision.get("action") == "match" and (llm_match or {}).get("track_results"):
         assert llm_match is not None
