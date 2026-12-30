@@ -4,5 +4,5 @@
   "false_match": 10,
   "version_mismatch": 2,
   "failure": 1,
-  "mistaken_exclusion": 5
+  "mistaken_exclusion": 2
 }

@@ -175,9 +175,9 @@ def test_four_outcomes_are_distinct(case, expected, predicted):
     assert g["unnecessary_review"] == (predicted == "review" and expected != "review")
     assert g["missed_match"] == (expected == "match" and predicted != "match")
     penalties = {
-        "match": {"match": 0, "stub": 2, "review": 1, "exclude": 5},
-        "stub": {"match": 10, "stub": 0, "review": 1, "exclude": 5},
-        "review": {"match": 10, "stub": 2, "review": 0, "exclude": 5},
+        "match": {"match": 0, "stub": 2, "review": 1, "exclude": 2},
+        "stub": {"match": 10, "stub": 0, "review": 1, "exclude": 2},
+        "review": {"match": 10, "stub": 2, "review": 0, "exclude": 2},
         "exclude": {"match": 10, "stub": 2, "review": 1, "exclude": 0},
     }
     assert g["severity_penalty"] == penalties[expected][predicted]

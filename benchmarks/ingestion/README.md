@@ -193,14 +193,13 @@ one penalty per reviewed case, without double-counting overlapping diagnostics:
 | Failure without a usable decision | 1 |
 | Explicitly reviewed related-version mismatch | 2 |
 | False stub or incorrect required stub metadata | 2 |
-| Mistaken exclusion | 5 |
+| Mistaken exclusion | 2 |
 | False match | 10 |
 
-False-stub proposals require manual acceptance in production, so their penalty
-reflects extra review/correction effort rather than automatic database insertion.
-Mistaken exclusion means incorrectly recommending that a video be skipped
-instead of matched, proposed as a stub, or reviewed; its penalty remains 5.
-Production exclusion recommendations also require manual handling.
+Stub and exclusion proposals require manual acceptance in production, so their
+penalties reflect extra review/correction effort. Mistaken exclusion means
+incorrectly recommending that a video be skipped instead of matched, proposed
+as a stub, or reviewed.
 
 `severity-weights.json` contains configurable positive, finite weights. For #5992,
 selecting the older song:159147 remains a strict false match but receives the

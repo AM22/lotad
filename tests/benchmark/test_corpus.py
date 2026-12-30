@@ -113,7 +113,7 @@ def test_severity_weights_reject_typos_and_support_partial_overrides():
         "false_match": 12.5,
         "version_mismatch": 2,
         "failure": 1,
-        "mistaken_exclusion": 5,
+        "mistaken_exclusion": 2,
     }
     root = Path(__file__).parents[2] / "benchmarks" / "ingestion"
     assert (

@@ -45,7 +45,7 @@ class SeverityWeights(Record):
     false_match: float = Field(default=10, gt=0, allow_inf_nan=False)
     version_mismatch: float = Field(default=2, gt=0, allow_inf_nan=False)
     failure: float = Field(default=1, gt=0, allow_inf_nan=False)
-    mistaken_exclusion: float = Field(default=5, gt=0, allow_inf_nan=False)
+    mistaken_exclusion: float = Field(default=2, gt=0, allow_inf_nan=False)
 
 
 class Labels(Record):
