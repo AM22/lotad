@@ -345,6 +345,9 @@ class OpenAIExtractor(BaseExtractor):
         if self._settings.openai_reasoning_effort != "none":
             payload["include"] = ["reasoning.encrypted_content"]
         if "prompt_cache_key" in payload:
+            # Group whole feedback requests that offer this tool, not an artist-only
+            # fragment or a per-name cache. Continuation keeps the same key; actual
+            # prefix eligibility and cache hits remain the provider's responsibility.
             payload["prompt_cache_key"] = (
                 "lotad-artists-" + digest([payload["prompt_cache_key"], ARTIST_TOOL])[:24]
             )

@@ -928,6 +928,52 @@ async def test_artist_lookup_can_be_disabled_and_names_are_not_stripped(settings
     assert "tools" not in json.loads(route.calls[1].request.content)
     assert result.llm_metadata["artist_context"]["offered"] is False
     tdb.search_artists.assert_awaited_once_with("(Named) Circle", max_results=3)
+    lines = []
+    _render_ingest_failed_section(lines, _enrichment_data(result), None, {}, 1)
+    assert "Artist lookup: disabled" in "\n".join(lines)
+
+
+async def test_artist_alias_correction_can_produce_a_manual_stub(settings, tdb, respx_mock):
+    from lotad.ingestion.touhoudb_models import ArtistDetail
+
+    # Synthetic alias evidence, independent of live catalog names.
+    tdb.search_artists.return_value = [
+        ArtistDetail(
+            id=9, name="Catalog Artist", additionalNames="Credited Alias", artistType="Producer"
+        )
+    ]
+    correction = corrected_decision("arranger_names", ["Catalog Artist"])
+    correction.corrections[
+        0
+    ].evidence = "Upload credits Arranger: Credited Alias; supplied artist 9 lists that alias."
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extraction(arranger_names=["Credited Alias"]))),
+            httpx.Response(200, json=artist_request(["Credited Alias"])),
+            httpx.Response(200, json=completion(correction)),
+            httpx.Response(
+                200,
+                json=completion(
+                    Decision(action="stub", reason="Supported title, creator and source credits")
+                ),
+            ),
+        ]
+    )
+    result = await OpenAIExtractor(settings, tdb).find_match(
+        title="Recording",
+        description="Title: 蛍狩り\nArranger: Credited Alias\nOriginal: Source theme",
+        duration_seconds=301,
+        channel_name="Catalog Artist",
+    )
+    assert result.decision.action == "stub" and not _can_auto_ingest(result)
+    assert _enrichment_data(result)["llm_classification"]["arranger_names"] == ["Catalog Artist"]
+    assert result.llm_metadata["metadata_repair"]["retrieval_repeated"] is True
+    requests = [json.loads(call.request.content) for call in route.calls]
+    assert requests[1]["prompt_cache_key"].startswith("lotad-artists-")
+    assert requests[1]["prompt_cache_key"] == requests[2]["prompt_cache_key"]
+    final = json.loads(requests[3]["input"][1]["content"])
+    assert final["extraction"]["arranger_names"] == ["Catalog Artist"]
+    assert final["artist_lookups"][0]["artists"][0]["id"] == 9
 
 
 @pytest.mark.parametrize("status", [429, 503])
@@ -1040,7 +1086,7 @@ async def test_effective_prompts_match_stage_capabilities(
             )
         )
     route = respx_mock.post(OPENAI_URL).mock(side_effect=responses)
-    await find(OpenAIExtractor(settings, tdb))
+    result = await find(OpenAIExtractor(settings, tdb))
     requests = [json.loads(call.request.content) for call in route.calls]
     first, feedback = requests[:2]
     first_prompt = " ".join(first["input"][0]["content"].split())
@@ -1071,3 +1117,7 @@ async def test_effective_prompts_match_stage_capabilities(
         assert evidence["extraction"]["arranger_names"] == ["Escarmew"]
     assert len(requests) == (3 if repairs else 2)
     assert prompt_text("feedback") == frozen_feedback
+    lines = []
+    _render_ingest_failed_section(lines, _enrichment_data(result), None, {}, 1)
+    expected_lookup = "offered, not requested" if lookup else "disabled"
+    assert f"Artist lookup: {expected_lookup}" in "\n".join(lines)

@@ -77,8 +77,10 @@ def correction_prompt(base: str) -> str:
 Production response contract: include corrections (an empty list if unnecessary).
 Each correction names one extraction field, its complete replacement value and a
 brief supporting source quotation or catalog reference. Use null only to clear a
-nullable field; use an empty list to clear a list. Correct metadata only when the
-supplied evidence supports it, never to manufacture a match or justify a stub.
+nullable field; use an empty list to clear a list. Evidence-supported corrections
+may enable either a catalog match or a stub proposal. Do not invent or distort
+metadata to force either outcome. A verified alias may normalize a name already
+credited in the upload; keep uncertain identities unresolved.
 Catalog artist type or identity alone does not prove a role on this recording.
 For an album correction, check the upload's stated contents against the supplied
 ordered album tracks; do not attach tracks absent from the video.

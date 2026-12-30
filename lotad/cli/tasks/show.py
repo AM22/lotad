@@ -129,10 +129,23 @@ def _render_ingest_failed_section(
             )
             context = metadata.get("comment_context") or {}
             repair = metadata.get("metadata_repair") or {}
-            for lookup in (metadata.get("artist_context") or {}).get("results", []):
+            artists = metadata.get("artist_context")
+            if artists is None:
+                lines.append("  Artist lookup: not recorded in this enrichment")
+            elif not artists.get("offered"):
+                lines.append("  Artist lookup: disabled")
+            elif not artists.get("requested"):
+                lines.append("  Artist lookup: offered, not requested")
+            else:
+                lines.append("  Artist lookup: requested")
+            for lookup in (artists or {}).get("results", []):
+                error = str(lookup.get("error") or "")
+                if lookup.get("http_status") is not None:
+                    error += f" HTTP {lookup['http_status']}"
                 lines.append(
                     f"  Artist lookup: {escape(str(lookup.get('query', '?')))} — "
                     f"{escape(str(lookup.get('status', '?')))}"
+                    + (f" ({escape(error.strip())})" if error else "")
                 )
             if repair.get("status"):
                 lines.append(
