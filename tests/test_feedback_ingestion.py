@@ -1076,6 +1076,7 @@ async def test_effective_prompts_match_stage_capabilities(
     settings, tdb, respx_mock, repairs, lookup
 ):
     from lotad.agents.shared_prompts import prompt_text
+    from lotad.agents.touhoudb_artist_context import ARTIST_LOOKUP_GUIDANCE
 
     settings.ingestion_feedback_repairs = repairs
     settings.ingestion_artist_lookup = lookup
@@ -1109,6 +1110,7 @@ async def test_effective_prompts_match_stage_capabilities(
 
     # Extraction can request comments in other flows, but never catalog/artist lookups.
     assert first["input"][0]["content"] == prompt_text("simplified")
+    assert ARTIST_LOOKUP_GUIDANCE not in first["input"][0]["content"]
     assert "catalog entries and linked-page contents are unavailable here" in first_prompt
     assert "lookup_artist_identities" not in [t["name"] for t in first.get("tools", [])]
     assert "corrections" not in first["text"]["format"]["schema"]["properties"]
@@ -1119,6 +1121,9 @@ async def test_effective_prompts_match_stage_capabilities(
     assert [t["name"] for t in feedback.get("tools", [])] == (
         ["lookup_artist_identities"] if lookup else []
     )
+    assert (ARTIST_LOOKUP_GUIDANCE in feedback["input"][0]["content"]) is lookup
+    if lookup:
+        assert feedback["tool_choice"] == "auto"
     if repairs:
         assert "You may propose supported extraction corrections" in feedback_prompt
         assert "There is only one correction pass" in feedback_prompt
@@ -1128,6 +1133,7 @@ async def test_effective_prompts_match_stage_capabilities(
         assert "Your decision cannot edit extraction." in final_prompt
         assert "corrections" not in final["text"]["format"]["schema"]["properties"]
         assert not final.get("tools")
+        assert ARTIST_LOOKUP_GUIDANCE not in final["input"][0]["content"]
         evidence = json.loads(final["input"][1]["content"])
         assert evidence["extraction"]["arranger_names"] == ["Escarmew"]
     assert len(requests) == (3 if repairs else 2)

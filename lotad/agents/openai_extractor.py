@@ -40,6 +40,7 @@ from lotad.agents.shared_extraction import (
 from lotad.agents.shared_prompts import feedback_input, prompt_text
 from lotad.agents.touhoudb_artist_context import (
     ARTIST_GUIDANCE,
+    ARTIST_LOOKUP_GUIDANCE,
     ARTIST_TOOL,
     ArtistLookup,
     artist_context,
@@ -337,7 +338,7 @@ class OpenAIExtractor(BaseExtractor):
         if not context["offered"]:
             parsed, meta = await self._call(client, "feedback", system, user, output)
             return parsed, [meta], context
-        system += ARTIST_GUIDANCE + "\nYou may request one batch of up to two artist lookups."
+        system += ARTIST_GUIDANCE + ARTIST_LOOKUP_GUIDANCE
         payload = build_openai_request(
             self._settings.openai_model,
             self._settings.openai_reasoning_effort,
