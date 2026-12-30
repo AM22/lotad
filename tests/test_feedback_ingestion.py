@@ -1007,3 +1007,67 @@ async def test_unchanged_correction_does_not_add_a_model_call(settings, tdb, res
     result = await find(OpenAIExtractor(settings, tdb))
     assert route.call_count == 2
     assert result.llm_metadata["metadata_repair"]["status"] == "no_change"
+
+
+@pytest.mark.parametrize("repairs", [False, True])
+@pytest.mark.parametrize("lookup", [False, True])
+async def test_effective_prompts_match_stage_capabilities(
+    settings, tdb, respx_mock, repairs, lookup
+):
+    from lotad.agents.shared_prompts import prompt_text
+
+    settings.ingestion_feedback_repairs = repairs
+    settings.ingestion_artist_lookup = lookup
+    frozen_feedback = prompt_text("feedback")
+    initial = (
+        corrected_decision("arranger_names", ["Escarmew"])
+        if repairs
+        else Decision(action="review", reason="Creator field needs correction")
+    )
+    responses = [
+        httpx.Response(200, json=completion(extraction(arranger_names=[]))),
+        httpx.Response(200, json=completion(initial)),
+    ]
+    if repairs:
+        responses.append(
+            httpx.Response(
+                200,
+                json=completion(
+                    Decision(
+                        action="stub", reason="Recording credits support a manual stub proposal"
+                    )
+                ),
+            )
+        )
+    route = respx_mock.post(OPENAI_URL).mock(side_effect=responses)
+    await find(OpenAIExtractor(settings, tdb))
+    requests = [json.loads(call.request.content) for call in route.calls]
+    first, feedback = requests[:2]
+    first_prompt = " ".join(first["input"][0]["content"].split())
+    feedback_prompt = " ".join(feedback["input"][0]["content"].split())
+
+    # Extraction can request comments in other flows, but never catalog/artist lookups.
+    assert first["input"][0]["content"] == prompt_text("simplified")
+    assert "catalog entries and linked-page contents are unavailable here" in first_prompt
+    assert "lookup_artist_identities" not in [t["name"] for t in first.get("tools", [])]
+    assert "corrections" not in first["text"]["format"]["schema"]["properties"]
+
+    # Initial feedback changes capabilities only when the corresponding feature is enabled.
+    assert ("Your decision cannot edit extraction." in feedback_prompt) is (not repairs)
+    assert ("corrections" in feedback["text"]["format"]["schema"]["properties"]) is repairs
+    assert [t["name"] for t in feedback.get("tools", [])] == (
+        ["lookup_artist_identities"] if lookup else []
+    )
+    if repairs:
+        assert "You may propose supported extraction corrections" in feedback_prompt
+        assert "There is only one correction pass" in feedback_prompt
+        final = requests[2]
+        final_prompt = " ".join(final["input"][0]["content"].split())
+        assert "Return a final decision without further corrections" in final_prompt
+        assert "Your decision cannot edit extraction." in final_prompt
+        assert "corrections" not in final["text"]["format"]["schema"]["properties"]
+        assert not final.get("tools")
+        evidence = json.loads(final["input"][1]["content"])
+        assert evidence["extraction"]["arranger_names"] == ["Escarmew"]
+    assert len(requests) == (3 if repairs else 2)
+    assert prompt_text("feedback") == frozen_feedback

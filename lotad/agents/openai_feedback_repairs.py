@@ -60,6 +60,11 @@ def apply_corrections(
 
 
 def correction_prompt(base: str) -> str:
+    """Adapt the initial production feedback call, leaving the frozen prompt unchanged.
+
+    The final call deliberately uses the decision-only prompt again: its correction
+    budget is exhausted. Extraction has separate instructions and no catalog tools.
+    """
     base = base.replace(
         "Your decision cannot edit extraction. If a valid decision\n"
         "requires corrected classification or missing/incorrect stub metadata, request review.",
