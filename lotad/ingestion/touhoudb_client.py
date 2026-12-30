@@ -538,7 +538,7 @@ class TouhouDBClient:
         """
         Text search for artists/circles by name.
 
-        Uses ``GET /api/artists`` with ``nameMatchMode=Words``.
+        Uses ``GET /api/artists`` with ``nameMatchMode=Auto``, not exact-only matching.
         Returns enough detail to identify the TouhouDB artist ID for use
         as a filter in ``search_songs`` / ``search_albums``.
         """

@@ -917,17 +917,32 @@ async def test_artist_tool_budget_and_arguments_are_enforced(settings, tdb, resp
     assert tdb.search_artists.await_count == (1 if kind == "repeated" else 0)
 
 
-async def test_artist_lookup_can_be_disabled_and_names_are_not_stripped(settings, tdb, respx_mock):
+@pytest.mark.parametrize(
+    "circle,query",
+    [
+        ("暁Records (Akatsuki Records)", "暁Records"),
+        ("(Named) Circle", "Circle"),
+        ("Circle (日本語)", "Circle (日本語)"),
+        ("(Only Name)", "(Only Name)"),
+    ],
+)
+async def test_circle_query_normalization_preserves_extraction_with_lookup_disabled(
+    settings, tdb, respx_mock, circle, query
+):
     settings.ingestion_artist_lookup = False
     route = responses(
         respx_mock,
-        extraction(arranger_names=[], circle_name="(Named) Circle"),
+        extraction(arranger_names=[], circle_name=circle),
         Decision(action="review", reason="Unclear"),
     )
     result = await find(OpenAIExtractor(settings, tdb))
     assert "tools" not in json.loads(route.calls[1].request.content)
     assert result.llm_metadata["artist_context"]["offered"] is False
-    tdb.search_artists.assert_awaited_once_with("(Named) Circle", max_results=3)
+    tdb.search_artists.assert_awaited_once_with(query, max_results=3)
+    assert result.classification.circle_name == circle
+    request = json.loads(route.calls[1].request.content)
+    feedback_evidence = json.loads(request["input"][1]["content"])
+    assert feedback_evidence["extraction"]["circle_name"] == circle
     lines = []
     _render_ingest_failed_section(lines, _enrichment_data(result), None, {}, 1)
     assert "Artist lookup: disabled" in "\n".join(lines)

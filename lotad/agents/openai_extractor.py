@@ -312,7 +312,13 @@ class OpenAIExtractor(BaseExtractor):
     async def _artist_filters(self, extracted: Extraction, conn: Connection | None) -> list[int]:
         names = list(extracted.arranger_names)[:2] + list(extracted.vocalist_names)[:1]
         if extracted.circle_name:
-            names.insert(0, extracted.circle_name.strip())
+            # Normalize only the lookup query so stray LLM parentheticals do not hide matches.
+            circle = re.sub(
+                r"\s*\([^)]*\)",
+                lambda m: "" if m.group().isascii() else m.group(),
+                extracted.circle_name,
+            ).strip()
+            names.insert(0, circle or extracted.circle_name.strip())
         ids = []
         for name in dict.fromkeys(names):
             artist_id = await self._resolve_artist_id(name, conn)
