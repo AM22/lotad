@@ -11,3 +11,12 @@ def test_selected_prompt_revision_from_pr64():
     assert hashlib.sha256(prompt_text("feedback").encode()).hexdigest() == (
         "afe06c12361b25febc1088a1ea808f0dd0974ee3ca6e8f84584a5b54d3ef8ace"
     )
+
+
+def test_production_selection_does_not_promote_latest_experimental_feedback():
+    from lotad.benchmark.prompting import feedback_prompt_text
+    from lotad.benchmark.prompting import prompt_text as benchmark_prompt
+
+    assert prompt_text("simplified") == benchmark_prompt("simplified")
+    assert prompt_text("feedback") == feedback_prompt_text("simplified_v2")
+    assert prompt_text("feedback") != feedback_prompt_text("simplified")

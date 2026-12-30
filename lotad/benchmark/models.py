@@ -187,7 +187,7 @@ class Matrix(Record):
     prices_as_of: str
     source_urls: list[str]
     models: list[ModelSpec]
-    prompts: list[Literal["legacy_corrected", "simplified"]]
+    prompts: list[Literal["legacy_corrected", "simplified", "simplified_old", "simplified_v2"]]
     feedback: list[bool]
     max_output_tokens: int = Field(default=4096, ge=256, le=32768)
     cache: bool = True

@@ -8,13 +8,27 @@ from importlib.resources import files
 from lotad.agents import shared_prompts
 from lotad.benchmark.models import Candidate, Case, Extraction, candidate_key
 
+EXTRACTION_PROMPTS = {"legacy_corrected", "simplified", "simplified_old", "simplified_v2"}
+FEEDBACK_ADDENDA = {
+    "simplified": "simplified_feedback",
+    "simplified_v2": "simplified_v2_feedback",
+}
+
 
 def prompt_text(name: str) -> str:
-    if name not in {"legacy_corrected", "simplified", "feedback"}:
+    # Experiment variants stay independent of the explicitly selected production defaults.
+    if name not in {*EXTRACTION_PROMPTS, "feedback", *FEEDBACK_ADDENDA.values()}:
         raise ValueError(f"Unknown prompt: {name}")
-    if name != "legacy_corrected":
-        return shared_prompts.prompt_text(name)
-    return files("lotad.benchmark").joinpath("prompts", name + ".txt").read_text()
+    return files("lotad.benchmark").joinpath("prompts", name + ".txt").read_text(encoding="utf-8")
+
+
+def feedback_prompt_text(extraction_prompt: str) -> str:
+    if extraction_prompt not in EXTRACTION_PROMPTS:
+        raise ValueError(f"Unknown extraction prompt: {extraction_prompt}")
+    base = prompt_text("feedback")
+    if extraction_prompt in FEEDBACK_ADDENDA:
+        return base + "\n" + prompt_text(FEEDBACK_ADDENDA[extraction_prompt])
+    return base
 
 
 def extraction_input(case: Case) -> str:
