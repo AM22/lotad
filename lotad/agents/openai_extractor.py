@@ -17,11 +17,11 @@ from lotad.agents.openai_api import build_openai_request
 from lotad.agents.shared_contracts import (
     Candidate,
     Decision,
+    Extraction,
     Video,
     digest,
     validate_selection,
 )
-from lotad.agents.shared_contracts import IngestionExtraction as Extraction
 from lotad.agents.shared_extraction import (
     BaseExtractor,
     CandidateMatch,
@@ -31,8 +31,7 @@ from lotad.agents.shared_extraction import (
     _description_is_sufficient,
     _normalize_search_title,
 )
-from lotad.agents.shared_prompts import feedback_input
-from lotad.agents.shared_prompts import ingestion_prompt_text as prompt_text
+from lotad.agents.shared_prompts import feedback_input, prompt_text
 from lotad.db.models import ConfidenceLevel
 from lotad.ingestion.touhoudb_models import AlbumDetail, ArtistForAlbum, ArtistForSong, SongDetail
 
@@ -319,7 +318,7 @@ class OpenAIExtractor(BaseExtractor):
     ) -> tuple[list[Candidate], dict[str, SongDetail | AlbumDetail], list[dict[str, Any]]]:
         details: dict[str, SongDetail | AlbumDetail] = {}
         searches: list[dict[str, Any]] = []
-        if extracted.video_type == "excerpt":
+        if extracted.video_type == "preview":
             return [], details, searches
         filters = await self._artist_filters(extracted, conn)
         queries: list[tuple[str, str | None]]

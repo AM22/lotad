@@ -28,13 +28,8 @@ class VideoType(StrEnum):
     SINGLE_SONG = "single_song"
     FULL_ALBUM = "full_album"
     COMPOSITE_TRACKS = "composite_tracks"
-    EXCERPT = "excerpt"
+    PREVIEW = "preview"
     UNKNOWN = "unknown"
-
-    @classmethod
-    def _missing_(cls, value: object) -> VideoType | None:
-        # Existing task data can retain the old spelling without a DB migration.
-        return cls.EXCERPT if value == "preview" else None
 
 
 class TrackInfo(BaseModel):
