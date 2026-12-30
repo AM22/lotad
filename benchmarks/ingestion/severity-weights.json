@@ -1,8 +1,8 @@
 {
   "unnecessary_review": 1,
-  "false_stub": 5,
+  "false_stub": 2,
   "false_match": 10,
   "version_mismatch": 2,
   "failure": 1,
-  "mistaken_exclusion": 5
+  "mistaken_exclusion": 2
 }

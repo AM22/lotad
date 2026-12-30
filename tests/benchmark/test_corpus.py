@@ -109,11 +109,11 @@ def test_severity_weights_reject_typos_and_support_partial_overrides():
         SeverityWeights(false_matches=10)
     assert SeverityWeights(false_match=12.5).model_dump() == {
         "unnecessary_review": 1,
-        "false_stub": 5,
+        "false_stub": 2,
         "false_match": 12.5,
         "version_mismatch": 2,
         "failure": 1,
-        "mistaken_exclusion": 5,
+        "mistaken_exclusion": 2,
     }
     root = Path(__file__).parents[2] / "benchmarks" / "ingestion"
     assert (

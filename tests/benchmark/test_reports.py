@@ -214,6 +214,9 @@ def test_severity_regrading_cli_is_offline_and_records_weights(
     before = {p.name: p.read_bytes() for p in out.iterdir()}
     monkeypatch.setattr("lotad.benchmark.report.figures", lambda *args: [])
     defaults = report(out, tmp_path / "defaults")
+    default_values = {v["variant"]: v for v in defaults["variants"]}
+    assert default_values["stub"]["mean_severity_penalty"] == 2
+    assert default_values["exclude"]["mean_severity_penalty"] == 2
     weight_file = tmp_path / "weights.json"
     write_json(weight_file, {"false_stub": 7, "mistaken_exclusion": 3, "failure": 2})
     monkeypatch.setattr(
