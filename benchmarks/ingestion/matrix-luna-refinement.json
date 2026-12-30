@@ -1,0 +1,39 @@
+{
+  "version": "luna-stub-refinement-v1",
+  "prices_as_of": "2026-12-05",
+  "source_urls": [
+    "https://platform.claude.com/docs/en/about-claude/pricing",
+    "https://platform.claude.com/docs/en/build-with-claude/effort",
+    "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+    "https://developers.openai.com/api/docs/models/gpt-6-luna",
+    "https://developers.openai.com/api/docs/guides/prompt-caching"
+  ],
+  "models": [
+    {
+      "name": "luna",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "efforts": [
+        "none"
+      ],
+      "thinking": "disabled",
+      "prices": {
+        "input": 0.1,
+        "output": 0.5,
+        "cache_read": 0.01,
+        "cache_write": 0.125
+      },
+      "notes": "Thinking off requires none. Change thinking to reasoning and efforts to low/medium to run a reasoning sweep instead."
+    }
+  ],
+  "prompts": [
+    "simplified_v2",
+    "simplified"
+  ],
+  "feedback": [
+    false,
+    true
+  ],
+  "max_output_tokens": 4096,
+  "cache": true
+}
