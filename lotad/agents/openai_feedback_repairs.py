@@ -6,8 +6,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 
-from lotad.agents.shared_contracts import Decision, Record, Track
-from lotad.agents.shared_contracts import IngestionExtraction as Extraction
+from lotad.agents.shared_contracts import Decision, Extraction, Record, Track
 
 
 class MetadataCorrection(Record):
