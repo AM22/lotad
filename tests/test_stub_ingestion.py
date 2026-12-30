@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import click
 import pytest
 import sqlalchemy as sa
@@ -167,3 +169,19 @@ async def test_failed_final_write_rolls_back_stub_artists_and_resolution(engine,
         for table in (models.songs, models.artists, models.song_artists, models.playlist_songs):
             assert conn.execute(sa.select(sa.func.count()).select_from(table)).scalar_one() == 0
         assert conn.execute(sa.select(models.tasks.c.status)).scalar_one() == models.TaskStatus.OPEN
+
+
+@pytest.mark.parametrize(
+    "release_date,expected",
+    [("2019-12-11", date(2019, 12, 11)), (None, None), ("2019", None), ("2019-12", None)],
+)
+def test_stub_saves_supplied_release_date_without_inventing_precision(
+    engine, release_date, expected
+):
+    with engine.begin() as conn:
+        song_id = ingest_song_from_llm_classification(
+            classification(release_date=release_date), 1, 1, conn
+        )
+        song = conn.execute(sa.select(models.songs)).mappings().one()
+        assert song["publish_date"] == expected
+        assert conn.execute(sa.select(models.playlist_songs.c.song_id)).scalar_one() == song_id

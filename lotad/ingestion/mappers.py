@@ -1057,6 +1057,7 @@ def ingest_song_from_llm_classification(
             touhoudb_id=None,
             title=title,
             title_romanized=None,
+            publish_date=_parse_publish_date(getattr(classification, "release_date", None)),
             duration_seconds=duration_seconds,
             has_lyrics=has_lyrics,
             is_original_composition=is_orig,
