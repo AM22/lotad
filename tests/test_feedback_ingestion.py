@@ -21,6 +21,7 @@ from lotad.agents.openai_extractor import (
     OpenAIExtractor,
     catalog_candidate,
 )
+from lotad.agents.openai_feedback_repairs import FeedbackDecision
 from lotad.agents.shared_contracts import Decision, Extraction
 from lotad.agents.shared_extraction import VideoClassification, VideoType
 from lotad.benchmark.models import Matrix
@@ -616,3 +617,528 @@ async def test_enrich_saves_all_feedback_outcomes_without_pipeline_writes(
     else:
         pipeline.assert_not_called()
         resolve.assert_not_called()
+
+
+def corrected_decision(field, value, **kwargs):
+    return FeedbackDecision(
+        action="review",
+        reason="Correct the supplied metadata first",
+        corrections=[
+            {"field": field, "value": value, "evidence": "Explicit supplied track credit"}
+        ],
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize("final_id", [2, 1])
+async def test_repair_retrieves_again_and_accepts_only_final_pool(
+    settings, tdb, respx_mock, final_id
+):
+    tdb.search_songs.side_effect = [
+        [SongDetail(id=1, name="Old title")],
+        [SongDetail(id=2, name="Correct title")],
+    ]
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extraction(song_title="Old title"))),
+            httpx.Response(200, json=completion(corrected_decision("song_title", "Correct title"))),
+            httpx.Response(
+                200,
+                json=completion(
+                    Decision(action="match", matches=[f"song:{final_id}"], reason="Final evidence")
+                ),
+            ),
+        ]
+    )
+    result = await find(OpenAIExtractor(settings, tdb))
+    assert result.classification.song_title == "Correct title"
+    assert _enrichment_data(result)["llm_classification"]["song_title"] == "Correct title"
+    assert tdb.search_songs.await_args_list[0].args == ("Old title",)
+    assert tdb.search_songs.await_args_list[1].args == ("Correct title",)
+    evidence = json.loads(json.loads(route.calls[2].request.content)["input"][1]["content"])
+    assert [c["key"] for c in evidence["candidates"]] == ["song:2"]
+    assert (
+        result.llm_metadata["metadata_repair"]["original_extraction"]["song_title"] == "Old title"
+    )
+    if final_id == 2:
+        assert result.best_match.touhoudb_id == 2 and _can_auto_ingest(result)
+    else:
+        assert result.decision.action == "review" and result.best_match is None
+
+
+@pytest.mark.parametrize(
+    "field,value,repeat",
+    [
+        ("arranger_names", ["Yuutou"], True),
+        ("original_song_names", ["Source"], False),
+    ],
+)
+async def test_repaired_stub_metadata_reaches_manual_ingestion(
+    settings, tdb, respx_mock, field, value, repeat
+):
+    start = extraction(**{field: []})
+    respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(start)),
+            httpx.Response(200, json=completion(corrected_decision(field, value))),
+            httpx.Response(
+                200, json=completion(Decision(action="stub", reason="Supported recording"))
+            ),
+        ]
+    )
+    result = await find(OpenAIExtractor(settings, tdb))
+    assert result.decision.action == "stub" and not _can_auto_ingest(result)
+    assert _enrichment_data(result)["llm_classification"][field] == value
+    assert result.llm_metadata["metadata_repair"]["retrieval_repeated"] == repeat
+    assert tdb.search_songs.await_count == (2 if repeat else 1)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("arranger_names", "Yuutou"),
+        ("is_original_composition", "false"),
+        ("video_type", None),
+    ],
+)
+async def test_invalid_correction_preserves_original_and_requires_review(
+    settings, tdb, respx_mock, field, value
+):
+    start = extraction()
+    route = responses(respx_mock, start, corrected_decision(field, value))
+    result = await find(OpenAIExtractor(settings, tdb))
+    assert result.classification.song_title == start.song_title
+    assert result.classification.arranger_names == start.arranger_names
+    assert result.decision.action == "review" and not _can_auto_ingest(result)
+    assert result.llm_metadata["metadata_repair"]["status"] == "rejected"
+    assert route.call_count == 2
+
+
+async def test_duplicate_corrections_are_rejected(settings, tdb, respx_mock):
+    proposal = corrected_decision("song_title", "New")
+    proposal.corrections.append(proposal.corrections[0])
+    route = responses(respx_mock, extraction(), proposal)
+    result = await find(OpenAIExtractor(settings, tdb))
+    assert result.llm_metadata["metadata_repair"]["status"] == "rejected"
+    assert route.call_count == 2 and not _can_auto_ingest(result)
+
+
+async def test_album_classification_can_be_repaired_without_auto_ingesting(
+    settings, tdb, respx_mock
+):
+    album = AlbumDetail(
+        id=7,
+        name="EP",
+        tracks=[
+            {"song": {"id": 11, "name": "One"}},
+            {"song": {"id": 12, "name": "Two"}},
+        ],
+    )
+    tdb.search_albums.return_value = [album]
+    start = extraction(
+        video_type="composite_tracks", album_title="EP", tracks=[{"title": "One"}, {"title": "Two"}]
+    )
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(start)),
+            httpx.Response(200, json=completion(corrected_decision("video_type", "full_album"))),
+            httpx.Response(
+                200,
+                json=completion(
+                    Decision(action="match", matches=["album:7"], reason="Complete EP")
+                ),
+            ),
+        ]
+    )
+    result = await find(OpenAIExtractor(settings, tdb))
+    assert result.video_type == VideoType.FULL_ALBUM and not _can_auto_ingest(result)
+    assert result.album_track_touhoudb_ids == [11, 12]
+    evidence = json.loads(json.loads(route.calls[1].request.content)["input"][1]["content"])
+    assert [t["title"] for t in evidence["album_tracklists"]["album:7"]] == ["One", "Two"]
+
+
+@pytest.mark.parametrize("failure", ["corrections", "truncated", "retrieval"])
+async def test_failed_final_revalidation_never_returns_a_match(settings, tdb, respx_mock, failure):
+    final = (
+        completion(corrected_decision("song_title", "Again"))
+        if failure == "corrections"
+        else completion(Decision(action="review", reason="Unknown"), status="incomplete")
+    )
+    respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extraction())),
+            httpx.Response(200, json=completion(corrected_decision("song_title", "Corrected"))),
+            httpx.Response(200, json=final),
+        ]
+    )
+    if failure == "retrieval":
+        tdb.search_songs.side_effect = [[], httpx.ReadTimeout("catalog failed")]
+    with pytest.raises(httpx.ReadTimeout if failure == "retrieval" else MetadataProviderError):
+        await find(OpenAIExtractor(settings, tdb))
+
+
+async def test_repairs_can_be_disabled(settings, tdb, respx_mock):
+    settings.ingestion_feedback_repairs = False
+    route = responses(respx_mock, extraction(), Decision(action="review", reason="Manual"))
+    result = await find(OpenAIExtractor(settings, tdb))
+    payload = json.loads(route.calls[1].request.content)
+    assert "corrections" not in payload["text"]["format"]["schema"]["properties"]
+    assert result.llm_metadata["metadata_repair"] == {"enabled": False}
+
+
+def artist_request(names=None, **changes):
+    item = {
+        "type": "function_call",
+        "call_id": "artists-1",
+        "name": "lookup_artist_identities",
+        "arguments": json.dumps({"names": names or ["Like a rabbit"]}),
+    }
+    item.update(changes)
+    return completion(extraction(), output=[item])
+
+
+async def test_artist_context_supports_repair_and_survives_final_retrieval(
+    settings, tdb, respx_mock
+):
+    from lotad.ingestion.touhoudb_models import ArtistDetail
+
+    async def search(name, **kwargs):
+        if kwargs.get("max_attempts") == 1:
+            return [
+                ArtistDetail(
+                    id=9, name="Like a rabbit", artistType="Circle", additionalNames="Alias"
+                )
+            ]
+        return []
+
+    tdb.search_artists.side_effect = search
+    tdb.search_songs.side_effect = [[], [SongDetail(id=44, name="Song")]]
+    patch = corrected_decision("song_title", "Song")
+    patch.corrections.extend(corrected_decision("circle_name", "Like a rabbit").corrections)
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(
+                200, json=completion(extraction(song_title="Like a rabbit", circle_name="Song"))
+            ),
+            httpx.Response(200, json=artist_request()),
+            httpx.Response(200, json=completion(patch)),
+            httpx.Response(
+                200,
+                json=completion(
+                    Decision(action="match", matches=["song:44"], reason="Title and circle agree")
+                ),
+            ),
+        ]
+    )
+    result = await find(OpenAIExtractor(settings, tdb))
+    context = result.llm_metadata["artist_context"]
+    assert context["requested"] and context["results"][0]["status"] == "found"
+    assert context["results"][0]["artists"][0]["artist_type"] == "Circle"
+    assert result.classification.circle_name == "Like a rabbit" and _can_auto_ingest(result)
+    payloads = [json.loads(call.request.content) for call in route.calls]
+    assert payloads[1]["tools"][0]["name"] == "lookup_artist_identities"
+    assert payloads[2]["tool_choice"] == "none"
+    assert payloads[2]["input"][-1]["call_id"] == "artists-1"
+    assert json.loads(payloads[3]["input"][1]["content"])["artist_lookups"] == context["results"]
+    assert "tools" not in payloads[3]
+    assert [
+        c.kwargs for c in tdb.search_artists.await_args_list if c.kwargs.get("max_attempts")
+    ] == [{"max_results": 3, "max_attempts": 1}]
+
+
+@pytest.mark.parametrize("failure", ["empty", "http", "timeout", "circuit", "invalid"])
+async def test_artist_lookup_failure_is_explicit_to_model_and_task(
+    settings, tdb, respx_mock, monkeypatch, failure
+):
+    from lotad.ingestion.http_client import CircuitBreakerOpen
+
+    if failure == "http":
+        response = httpx.Response(
+            429, request=httpx.Request("GET", "https://touhoudb.com/api/artists")
+        )
+        tdb.search_artists.side_effect = httpx.HTTPStatusError(
+            "rate limited", request=response.request, response=response
+        )
+    elif failure == "timeout":
+
+        async def slow(*args, **kwargs):
+            await asyncio.sleep(10)
+
+        tdb.search_artists.side_effect = slow
+        monkeypatch.setattr("lotad.agents.touhoudb_artist_context.ARTIST_LOOKUP_TIMEOUT", 0.001)
+    elif failure == "circuit":
+        tdb.search_artists.side_effect = CircuitBreakerOpen("unavailable")
+    elif failure == "invalid":
+        tdb.search_artists.side_effect = ValueError("malformed response")
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extraction(arranger_names=[]))),
+            httpx.Response(200, json=artist_request()),
+            httpx.Response(
+                200, json=completion(Decision(action="review", reason="Uncertain identity"))
+            ),
+        ]
+    )
+    result = await find(OpenAIExtractor(settings, tdb))
+    supplied = json.loads(json.loads(route.calls[2].request.content)["input"][-1]["output"])[
+        "results"
+    ][0]
+    assert supplied == result.llm_metadata["artist_context"]["results"][0]
+    tdb.search_artists.assert_awaited_once_with("Like a rabbit", max_results=3, max_attempts=1)
+    if failure == "empty":
+        assert supplied["status"] == "not_found" and supplied["artists"] == []
+    else:
+        assert supplied["status"] == "unavailable" and "artists" not in supplied
+        assert supplied["error"]
+    assert result.decision.action == "review"
+    lines = []
+    _render_ingest_failed_section(lines, _enrichment_data(result), None, {}, 1)
+    assert supplied["status"] in "\n".join(lines)
+
+
+@pytest.mark.parametrize("kind", ["too_many", "wrong_tool", "missing_id", "repeated"])
+async def test_artist_tool_budget_and_arguments_are_enforced(settings, tdb, respx_mock, kind):
+    first = artist_request()
+    if kind == "too_many":
+        first = artist_request(["A", "B", "C"])
+    elif kind == "wrong_tool":
+        first = artist_request(name="run_sql")
+    elif kind == "missing_id":
+        first = artist_request(call_id="")
+    respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extraction(arranger_names=[]))),
+            httpx.Response(200, json=first),
+            httpx.Response(200, json=artist_request()),
+        ]
+    )
+    with pytest.raises(MetadataProviderError):
+        await find(OpenAIExtractor(settings, tdb))
+    assert tdb.search_artists.await_count == (1 if kind == "repeated" else 0)
+
+
+@pytest.mark.parametrize(
+    "circle,query",
+    [
+        ("暁Records (Akatsuki Records)", "暁Records"),
+        ("(Named) Circle", "Circle"),
+        ("Circle (日本語)", "Circle (日本語)"),
+        ("(Only Name)", "(Only Name)"),
+    ],
+)
+async def test_circle_query_normalization_preserves_extraction_with_lookup_disabled(
+    settings, tdb, respx_mock, circle, query
+):
+    settings.ingestion_artist_lookup = False
+    route = responses(
+        respx_mock,
+        extraction(arranger_names=[], circle_name=circle),
+        Decision(action="review", reason="Unclear"),
+    )
+    result = await find(OpenAIExtractor(settings, tdb))
+    assert "tools" not in json.loads(route.calls[1].request.content)
+    assert result.llm_metadata["artist_context"]["offered"] is False
+    tdb.search_artists.assert_awaited_once_with(query, max_results=3)
+    assert result.classification.circle_name == circle
+    request = json.loads(route.calls[1].request.content)
+    feedback_evidence = json.loads(request["input"][1]["content"])
+    assert feedback_evidence["extraction"]["circle_name"] == circle
+    lines = []
+    _render_ingest_failed_section(lines, _enrichment_data(result), None, {}, 1)
+    assert "Artist lookup: disabled" in "\n".join(lines)
+
+
+async def test_artist_alias_correction_can_produce_a_manual_stub(settings, tdb, respx_mock):
+    from lotad.ingestion.touhoudb_models import ArtistDetail
+
+    # Synthetic alias evidence, independent of live catalog names.
+    tdb.search_artists.return_value = [
+        ArtistDetail(
+            id=9, name="Catalog Artist", additionalNames="Credited Alias", artistType="Producer"
+        )
+    ]
+    correction = corrected_decision("arranger_names", ["Catalog Artist"])
+    correction.corrections[
+        0
+    ].evidence = "Upload credits Arranger: Credited Alias; supplied artist 9 lists that alias."
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extraction(arranger_names=["Credited Alias"]))),
+            httpx.Response(200, json=artist_request(["Credited Alias"])),
+            httpx.Response(200, json=completion(correction)),
+            httpx.Response(
+                200,
+                json=completion(
+                    Decision(action="stub", reason="Supported title, creator and source credits")
+                ),
+            ),
+        ]
+    )
+    result = await OpenAIExtractor(settings, tdb).find_match(
+        title="Recording",
+        description="Title: 蛍狩り\nArranger: Credited Alias\nOriginal: Source theme",
+        duration_seconds=301,
+        channel_name="Catalog Artist",
+    )
+    assert result.decision.action == "stub" and not _can_auto_ingest(result)
+    assert _enrichment_data(result)["llm_classification"]["arranger_names"] == ["Catalog Artist"]
+    assert result.llm_metadata["metadata_repair"]["retrieval_repeated"] is True
+    requests = [json.loads(call.request.content) for call in route.calls]
+    assert requests[1]["prompt_cache_key"].startswith("lotad-artists-")
+    assert requests[1]["prompt_cache_key"] == requests[2]["prompt_cache_key"]
+    final = json.loads(requests[3]["input"][1]["content"])
+    assert final["extraction"]["arranger_names"] == ["Catalog Artist"]
+    assert final["artist_lookups"][0]["artists"][0]["id"] == 9
+
+
+@pytest.mark.parametrize("status", [429, 503])
+async def test_optional_artist_search_uses_one_http_attempt(settings, status):
+    from lotad.agents.touhoudb_artist_context import artist_context
+    from lotad.ingestion.touhoudb_client import TouhouDBClient
+
+    attempts = []
+
+    def respond(request):
+        attempts.append(request)
+        assert "max_attempts" not in request.url.params
+        return httpx.Response(status)
+
+    tdb = TouhouDBClient(settings)
+    async with httpx.AsyncClient(
+        base_url="https://touhoudb.com/api", transport=httpx.MockTransport(respond)
+    ) as http:
+        tdb._http = http
+        result = await artist_context(tdb, "Baba")
+    assert len(attempts) == 1
+    assert result["status"] == "unavailable" and result["http_status"] == status
+
+
+async def test_comments_lookup_and_repair_share_evidence_without_saving_reasoning(
+    settings, tdb, respx_mock
+):
+    from lotad.ingestion.touhoudb_models import ArtistDetail
+
+    settings.openai_reasoning_effort = "low"
+    youtube = SimpleNamespace(get_video_comments=MagicMock(return_value=["Original: KAGE"]))
+
+    async def artists(name, **kwargs):
+        return (
+            [ArtistDetail(id=8, name=name, artistType="Producer")]
+            if kwargs.get("max_attempts")
+            else []
+        )
+
+    tdb.search_artists.side_effect = artists
+    lookup = artist_request(["Wookywok", "Wookywok"])
+    lookup["output"].insert(0, {"type": "reasoning", "encrypted_content": "opaque-reasoning"})
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=comment_request()),
+            httpx.Response(
+                200, json=completion(extraction(arranger_names=[], original_song_names=["KAGE"]))
+            ),
+            httpx.Response(200, json=lookup),
+            httpx.Response(
+                200, json=completion(corrected_decision("arranger_names", ["Wookywok"]))
+            ),
+            httpx.Response(
+                200,
+                json=completion(
+                    Decision(action="stub", reason="Music authorship and source credited")
+                ),
+            ),
+        ]
+    )
+    result = await find(OpenAIExtractor(settings, tdb, youtube_client=youtube))
+    payloads = [json.loads(call.request.content) for call in route.calls]
+    assert payloads[2]["include"] == ["reasoning.encrypted_content"]
+    assert any(i.get("type") == "reasoning" for i in payloads[3]["input"])
+    final = json.loads(payloads[4]["input"][1]["content"])
+    assert final["video"]["comments"] == ["Original: KAGE"]
+    assert final["artist_lookups"][0]["status"] == "found"
+    assert final["extraction"]["arranger_names"] == ["Wookywok"]
+    assert len(result.llm_metadata["stages"]) == 5
+    assert "opaque-reasoning" not in result.model_dump_json()
+    assert sum(c.kwargs.get("max_attempts") == 1 for c in tdb.search_artists.await_args_list) == 1
+    assert result.decision.action == "stub" and not _can_auto_ingest(result)
+
+
+async def test_unchanged_correction_does_not_add_a_model_call(settings, tdb, respx_mock):
+    route = responses(respx_mock, extraction(), corrected_decision("song_title", "蛍狩り"))
+    result = await find(OpenAIExtractor(settings, tdb))
+    assert route.call_count == 2
+    assert result.llm_metadata["metadata_repair"]["status"] == "no_change"
+
+
+@pytest.mark.parametrize("repairs", [False, True])
+@pytest.mark.parametrize("lookup", [False, True])
+async def test_effective_prompts_match_stage_capabilities(
+    settings, tdb, respx_mock, repairs, lookup
+):
+    from lotad.agents.shared_prompts import prompt_text
+    from lotad.agents.touhoudb_artist_context import ARTIST_LOOKUP_GUIDANCE
+
+    settings.ingestion_feedback_repairs = repairs
+    settings.ingestion_artist_lookup = lookup
+    frozen_feedback = prompt_text("feedback")
+    initial = (
+        corrected_decision("arranger_names", ["Escarmew"])
+        if repairs
+        else Decision(action="review", reason="Creator field needs correction")
+    )
+    responses = [
+        httpx.Response(200, json=completion(extraction(arranger_names=[]))),
+        httpx.Response(200, json=completion(initial)),
+    ]
+    if repairs:
+        responses.append(
+            httpx.Response(
+                200,
+                json=completion(
+                    Decision(
+                        action="stub", reason="Recording credits support a manual stub proposal"
+                    )
+                ),
+            )
+        )
+    route = respx_mock.post(OPENAI_URL).mock(side_effect=responses)
+    result = await find(OpenAIExtractor(settings, tdb))
+    requests = [json.loads(call.request.content) for call in route.calls]
+    first, feedback = requests[:2]
+    first_prompt = " ".join(first["input"][0]["content"].split())
+    feedback_prompt = " ".join(feedback["input"][0]["content"].split())
+
+    # Extraction can request comments in other flows, but never catalog/artist lookups.
+    assert first["input"][0]["content"] == prompt_text("simplified")
+    assert ARTIST_LOOKUP_GUIDANCE not in first["input"][0]["content"]
+    assert "catalog entries and linked-page contents are unavailable here" in first_prompt
+    assert "lookup_artist_identities" not in [t["name"] for t in first.get("tools", [])]
+    assert "corrections" not in first["text"]["format"]["schema"]["properties"]
+
+    # Initial feedback changes capabilities only when the corresponding feature is enabled.
+    assert ("Your decision cannot edit extraction." in feedback_prompt) is (not repairs)
+    assert ("corrections" in feedback["text"]["format"]["schema"]["properties"]) is repairs
+    assert [t["name"] for t in feedback.get("tools", [])] == (
+        ["lookup_artist_identities"] if lookup else []
+    )
+    assert (ARTIST_LOOKUP_GUIDANCE in feedback["input"][0]["content"]) is lookup
+    if lookup:
+        assert feedback["tool_choice"] == "auto"
+    if repairs:
+        assert "You may propose supported extraction corrections" in feedback_prompt
+        assert "There is only one correction pass" in feedback_prompt
+        final = requests[2]
+        final_prompt = " ".join(final["input"][0]["content"].split())
+        assert "Return a final decision without further corrections" in final_prompt
+        assert "Your decision cannot edit extraction." in final_prompt
+        assert "corrections" not in final["text"]["format"]["schema"]["properties"]
+        assert not final.get("tools")
+        assert ARTIST_LOOKUP_GUIDANCE not in final["input"][0]["content"]
+        evidence = json.loads(final["input"][1]["content"])
+        assert evidence["extraction"]["arranger_names"] == ["Escarmew"]
+    assert len(requests) == (3 if repairs else 2)
+    assert prompt_text("feedback") == frozen_feedback
+    lines = []
+    _render_ingest_failed_section(lines, _enrichment_data(result), None, {}, 1)
+    expected_lookup = "offered, not requested" if lookup else "disabled"
+    assert f"Artist lookup: {expected_lookup}" in "\n".join(lines)

@@ -14,6 +14,12 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from lotad.agents.openai_api import build_openai_request
+from lotad.agents.openai_feedback_repairs import (
+    RETRIEVAL_FIELDS,
+    FeedbackDecision,
+    apply_corrections,
+    correction_prompt,
+)
 from lotad.agents.shared_contracts import (
     Candidate,
     Decision,
@@ -32,6 +38,13 @@ from lotad.agents.shared_extraction import (
     _normalize_search_title,
 )
 from lotad.agents.shared_prompts import feedback_input, prompt_text
+from lotad.agents.touhoudb_artist_context import (
+    ARTIST_GUIDANCE,
+    ARTIST_LOOKUP_GUIDANCE,
+    ARTIST_TOOL,
+    ArtistLookup,
+    artist_context,
+)
 from lotad.db.models import ConfidenceLevel
 from lotad.ingestion.touhoudb_models import AlbumDetail, ArtistForAlbum, ArtistForSong, SongDetail
 
@@ -187,7 +200,7 @@ class OpenAIExtractor(BaseExtractor):
     def _parse_output(raw: dict[str, Any], stage: str, output: type[Output]) -> Output:
         try:
             if any(item.get("type") == "function_call" for item in raw.get("output", [])):
-                raise ValueError("Unexpected tool call or exhausted comment budget")
+                raise ValueError("Unexpected tool call or exhausted tool budget")
             text = "".join(
                 c.get("text", "")
                 for item in raw.get("output", [])
@@ -300,18 +313,87 @@ class OpenAIExtractor(BaseExtractor):
     async def _artist_filters(self, extracted: Extraction, conn: Connection | None) -> list[int]:
         names = list(extracted.arranger_names)[:2] + list(extracted.vocalist_names)[:1]
         if extracted.circle_name:
+            # Normalize only the lookup query so stray LLM parentheticals do not hide matches.
             circle = re.sub(
                 r"\s*\([^)]*\)",
                 lambda m: "" if m.group().isascii() else m.group(),
                 extracted.circle_name,
             ).strip()
-            names.insert(0, circle)
+            names.insert(0, circle or extracted.circle_name.strip())
         ids = []
         for name in dict.fromkeys(names):
             artist_id = await self._resolve_artist_id(name, conn)
             if artist_id and artist_id not in ids:
                 ids.append(artist_id)
         return ids
+
+    async def _feedback(
+        self, client: httpx.AsyncClient, system: str, user: str, output: type[Decision]
+    ) -> tuple[Decision, list[dict[str, Any]], dict[str, Any]]:
+        context: dict[str, Any] = {
+            "offered": self._settings.ingestion_artist_lookup,
+            "requested": False,
+            "results": [],
+        }
+        if not context["offered"]:
+            parsed, meta = await self._call(client, "feedback", system, user, output)
+            return parsed, [meta], context
+        system += ARTIST_GUIDANCE + ARTIST_LOOKUP_GUIDANCE
+        payload = build_openai_request(
+            self._settings.openai_model,
+            self._settings.openai_reasoning_effort,
+            system,
+            user,
+            output,
+            self._settings.ingestion_max_output_tokens,
+            self._settings.ingestion_prompt_cache,
+        )
+        payload.update(tools=[ARTIST_TOOL], tool_choice="auto", parallel_tool_calls=False)
+        if self._settings.openai_reasoning_effort != "none":
+            payload["include"] = ["reasoning.encrypted_content"]
+        if "prompt_cache_key" in payload:
+            # Group whole feedback requests that offer this tool, not an artist-only
+            # fragment or a per-name cache. Continuation keeps the same key; actual
+            # prefix eligibility and cache hits remain the provider's responsibility.
+            payload["prompt_cache_key"] = (
+                "lotad-artists-" + digest([payload["prompt_cache_key"], ARTIST_TOOL])[:24]
+            )
+        raw, first = await self._request(client, "feedback", system, payload)
+        calls = [item for item in raw.get("output", []) if item.get("type") == "function_call"]
+        if not calls:
+            return self._parse_output(raw, "feedback", output), [first], context
+        try:
+            if len(calls) != 1 or calls[0].get("name") != ARTIST_TOOL["name"]:
+                raise ValueError("Only one artist-lookup batch is allowed")
+            call = calls[0]
+            args = ArtistLookup.model_validate_json(call["arguments"], strict=True)
+            if not isinstance(call.get("call_id"), str) or not call["call_id"]:
+                raise ValueError("Missing tool call ID")
+            names = list(dict.fromkeys(name.strip() for name in args.names))
+            if any(not name for name in names):
+                raise ValueError("Empty artist name")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise MetadataProviderError("OpenAI returned an invalid artist lookup request") from exc
+        context["requested"] = True
+        context["results"] = await asyncio.gather(
+            *(artist_context(self._tdb, name) for name in names)
+        )
+        context["content_hash"] = digest(context["results"])
+        payload["input"].extend(raw["output"])
+        payload["input"].append(
+            {
+                "type": "function_call_output",
+                "call_id": call["call_id"],
+                "output": json.dumps({"results": context["results"]}, ensure_ascii=False),
+            }
+        )
+        payload["tool_choice"] = "none"
+        final, second = await self._request(client, "feedback_with_artist_context", system, payload)
+        return (
+            self._parse_output(final, "feedback_with_artist_context", output),
+            [first, second],
+            context,
+        )
 
     async def _candidates(
         self, extracted: Extraction, conn: Connection | None, video: Video | None = None
@@ -407,13 +489,56 @@ class OpenAIExtractor(BaseExtractor):
                 client, extraction_prompt, video
             )
             candidates, details, searches = await self._candidates(extracted, conn, video)
-            decision, decision_meta = await self._call(
+            initial: Decision
+            initial, decision_stages, entity_context = await self._feedback(
                 client,
-                "feedback",
-                feedback_prompt,
-                feedback_input(video, extracted, candidates),
-                Decision,
+                correction_prompt(feedback_prompt)
+                if self._settings.ingestion_feedback_repairs
+                else feedback_prompt,
+                self._feedback_evidence(video, extracted, candidates, details),
+                FeedbackDecision if self._settings.ingestion_feedback_repairs else Decision,
             )
+            stages = [*extraction_stages, *decision_stages]
+            repair: dict[str, Any] = {"enabled": self._settings.ingestion_feedback_repairs}
+            decision = Decision.model_validate(initial.model_dump(exclude={"corrections"}))
+            if isinstance(initial, FeedbackDecision) and initial.corrections:
+                repair.update(
+                    original_extraction=extracted.model_dump(),
+                    proposal=initial.model_dump(),
+                    initial_searches=searches,
+                    initial_candidates=[c.model_dump() for c in candidates],
+                )
+                try:
+                    corrected, changed = apply_corrections(extracted, initial.corrections)
+                except ValueError as exc:
+                    repair.update(status="rejected", error=str(exc))
+                    decision = Decision(
+                        action="review", reason="Rejected invalid metadata corrections"
+                    )
+                else:
+                    repair.update(status="applied" if changed else "no_change", fields=changed)
+                    if changed:
+                        extracted = corrected
+                        repair["corrected_extraction"] = extracted.model_dump()
+                        repair["retrieval_repeated"] = bool(RETRIEVAL_FIELDS.intersection(changed))
+                        if repair["retrieval_repeated"]:
+                            candidates, details, searches = await self._candidates(
+                                extracted, conn, video
+                            )
+                        decision, final_meta = await self._call(
+                            client,
+                            "feedback_after_correction",
+                            feedback_prompt
+                            + ARTIST_GUIDANCE
+                            + "\nThe supplied extraction incorporates one validated "
+                            "correction pass. Return a final decision without further corrections; "
+                            "unresolved metadata problems require review.",
+                            self._feedback_evidence(
+                                video, extracted, candidates, details, entity_context
+                            ),
+                            Decision,
+                        )
+                        stages.append(final_meta)
         proposed = decision.model_dump()
         try:
             validate_selection(candidates, extracted, decision)
@@ -439,8 +564,10 @@ class OpenAIExtractor(BaseExtractor):
                 "effort": self._settings.openai_reasoning_effort,
                 "max_output_tokens": self._settings.ingestion_max_output_tokens,
                 "prompt_cache": self._settings.ingestion_prompt_cache,
-                "stages": [*extraction_stages, decision_meta],
+                "stages": stages,
                 "comment_context": comment_context,
+                "artist_context": entity_context,
+                "metadata_repair": repair,
                 "searches": searches,
                 "candidates": [c.model_dump() for c in candidates],
                 "proposed_decision": proposed,
@@ -469,6 +596,33 @@ class OpenAIExtractor(BaseExtractor):
             if isinstance(selected, AlbumDetail):
                 result.album_track_touhoudb_ids = [t.song.id for t in selected.tracks if t.song]
         return result
+
+    @staticmethod
+    def _feedback_evidence(
+        video: Video,
+        extracted: Extraction,
+        candidates: list[Candidate],
+        details: dict[str, SongDetail | AlbumDetail],
+        entity_context: dict[str, Any] | None = None,
+    ) -> str:
+        evidence = json.loads(feedback_input(video, extracted, candidates))
+        if entity_context and entity_context.get("requested"):
+            evidence["artist_lookups"] = entity_context["results"]
+        # Keep live album evidence out of the frozen benchmark candidate contract.
+        evidence["album_tracklists"] = {
+            key: [
+                {
+                    "id": track.song.id if track.song else None,
+                    "title": track.name or (track.song.name if track.song else None),
+                    "disc": track.discNumber,
+                    "track": track.trackNumber,
+                }
+                for track in detail.tracks
+            ]
+            for key, detail in details.items()
+            if isinstance(detail, AlbumDetail)
+        }
+        return json.dumps(evidence, ensure_ascii=False)
 
     @staticmethod
     def _display_candidate(detail: SongDetail | AlbumDetail) -> CandidateMatch:

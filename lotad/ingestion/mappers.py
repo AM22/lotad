@@ -933,6 +933,56 @@ def link_original_song_characters(
 # ---------------------------------------------------------------------------
 
 
+class AmbiguousStubMetadataError(ValueError):
+    """A supplied stub credit needs a more specific catalog identity."""
+
+
+def _stub_original_ids(names: list[str], conn: Connection) -> dict[str, int]:
+    if not names:
+        return {}
+    catalog = (
+        conn.execute(
+            sa.select(
+                original_songs.c.id, original_songs.c.name, original_songs.c.name_romanized
+            ).order_by(original_songs.c.id)
+        )
+        .mappings()
+        .all()
+    )
+    # Compare literal, nonempty names: SQL concat('%', NULL, '%') becomes '%%'.
+    candidates = [
+        (
+            row,
+            [
+                value.strip().casefold()
+                for value in (row["name"], row["name_romanized"])
+                if value and value.strip()
+            ],
+        )
+        for row in catalog
+    ]
+    resolved: dict[str, int] = {}
+    for name in names:
+        query = name.strip().casefold()
+        if not query:
+            continue
+        exact = [row for row, aliases in candidates if query in aliases]
+        matches = exact or [
+            row
+            for row, aliases in candidates
+            if any(query in alias or alias in query for alias in aliases)
+        ]
+        if len(matches) > 1:
+            choices = ", ".join(f"#{row['id']} {row['name']}" for row in matches[:5])
+            raise AmbiguousStubMetadataError(
+                f"Original credit {name!r} matches multiple entries ({choices}); "
+                "correct the original-song field before inserting the stub."
+            )
+        if matches:
+            resolved[name] = matches[0]["id"]
+    return resolved
+
+
 def ingest_song_from_llm_classification(
     classification: Any,
     playlist_db_id: int,
@@ -973,6 +1023,22 @@ def ingest_song_from_llm_classification(
     original_song_names: list[str] = getattr(classification, "original_song_names", None) or []
     llm_is_original: bool | None = getattr(classification, "is_original_composition", None)
     album_title: str | None = getattr(classification, "album_title", None)
+    original_ids = _stub_original_ids(original_song_names, conn)
+    album_id = None
+    if album_title:
+        album_ids = (
+            conn.execute(
+                sa.select(albums.c.id).where(sa.func.lower(albums.c.title) == album_title.lower())
+            )
+            .scalars()
+            .all()
+        )
+        if len(album_ids) > 1:
+            raise AmbiguousStubMetadataError(
+                f"Album title {album_title!r} matches multiple entries; "
+                "clear or disambiguate the album field before inserting the stub."
+            )
+        album_id = album_ids[0] if album_ids else None
 
     # Determine is_original_composition
     if llm_is_original is True:
@@ -991,6 +1057,7 @@ def ingest_song_from_llm_classification(
             touhoudb_id=None,
             title=title,
             title_romanized=None,
+            publish_date=_parse_publish_date(getattr(classification, "release_date", None)),
             duration_seconds=duration_seconds,
             has_lyrics=has_lyrics,
             is_original_composition=is_orig,
@@ -1041,74 +1108,40 @@ def ingest_song_from_llm_classification(
     for name in getattr(classification, "lyricist_names", []) or []:
         _upsert_stub_artist(name, ArtistType.INDIVIDUAL, SongRole.LYRICIST)
 
-    # Link original songs by name-matching against our original_songs table.
-    # We check both name (Japanese) and name_romanized with ILIKE and substring
-    # fallback so that English-only extractions (e.g. "Love-Colored Master Spark")
-    # still resolve when the DB has the romanized form but not a Japanese match.
+    # Link only unambiguous literal matches, preferring exact names over substrings.
     for orig_name in original_song_names:
-        orig_row = conn.execute(
-            sa.select(original_songs.c.id).where(original_songs.c.name.ilike(orig_name))
-        ).one_or_none()
-        if orig_row is None:
-            orig_row = conn.execute(
-                sa.select(original_songs.c.id).where(
-                    original_songs.c.name_romanized.ilike(orig_name)
-                )
-            ).one_or_none()
-        if orig_row is None:
-            # Substring fallback in both directions across name and name_romanized
-            orig_row = conn.execute(
-                sa.select(original_songs.c.id).where(
-                    sa.or_(
-                        original_songs.c.name.ilike(f"%{orig_name}%"),
-                        original_songs.c.name_romanized.ilike(f"%{orig_name}%"),
-                        sa.cast(orig_name, sa.Text).ilike(
-                            sa.func.concat("%", original_songs.c.name, "%")
-                        ),
-                        sa.cast(orig_name, sa.Text).ilike(
-                            sa.func.concat("%", original_songs.c.name_romanized, "%")
-                        ),
-                    )
-                )
-            ).one_or_none()
-        if orig_row is not None:
+        original_id = original_ids.get(orig_name)
+        if original_id is not None:
             conn.execute(
                 pg_insert(song_originals)
-                .values(song_id=song_id, original_song_id=orig_row[0], is_manual=True)
+                .values(song_id=song_id, original_song_id=original_id, is_manual=True)
                 .on_conflict_do_nothing()
             )
-            logger.debug("Linked original_song id=%d to stub song %d", orig_row[0], song_id)
+            logger.debug("Linked original_song id=%d to stub song %d", original_id, song_id)
         else:
             logger.debug("No original_songs match for %r — skipping link", orig_name)
 
-    # Link album if album_title matches an existing album by title (ILIKE).
-    if album_title:
-        album_row = conn.execute(
-            sa.select(albums.c.id).where(albums.c.title.ilike(album_title))
-        ).one_or_none()
-        if album_row is not None:
-            # Determine next available track number on that album
-            max_track = conn.execute(
-                sa.select(sa.func.max(album_tracks.c.track_number)).where(
-                    album_tracks.c.album_id == album_row[0]
-                )
-            ).scalar()
-            next_track = (max_track or 0) + 1
-            conn.execute(
-                pg_insert(album_tracks)
-                .values(
-                    album_id=album_row[0],
-                    song_id=song_id,
-                    track_number=next_track,
-                )
-                .on_conflict_do_nothing()
+    # Link the unique album found before inserting any rows.
+    if album_id is not None:
+        # Determine next available track number on that album
+        max_track = conn.execute(
+            sa.select(sa.func.max(album_tracks.c.track_number)).where(
+                album_tracks.c.album_id == album_id
             )
-            logger.debug(
-                "Linked stub song %d to album id=%d as track %d",
-                song_id,
-                album_row[0],
-                next_track,
+        ).scalar()
+        next_track = (max_track or 0) + 1
+        conn.execute(
+            pg_insert(album_tracks)
+            .values(
+                album_id=album_id,
+                song_id=song_id,
+                track_number=next_track,
             )
+            .on_conflict_do_nothing()
+        )
+        logger.debug(
+            "Linked stub song %d to album id=%d as track %d", song_id, album_id, next_track
+        )
 
     conn.execute(
         pg_insert(playlist_songs)

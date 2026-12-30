@@ -179,7 +179,7 @@ class TouhouDBClient:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    async def _get(self, path: str, **params: Any) -> Any:
+    async def _get(self, path: str, *, max_attempts: int | None = None, **params: Any) -> Any:
         """
         GET ``path`` with ``params``, respecting the circuit breaker and
         retrying on transient failures.
@@ -189,7 +189,9 @@ class TouhouDBClient:
         if self._circuit_breaker.is_open:
             raise CircuitBreakerOpen("TouhouDB circuit breaker is open; skipping network call")
 
-        max_attempts = self._settings.touhoudb_max_retries
+        max_attempts = (
+            max_attempts if max_attempts is not None else self._settings.touhoudb_max_retries
+        )
         try:
             # AsyncRetrying handles intermediate retry waits + back-off.
             async for attempt in AsyncRetrying(
@@ -531,11 +533,12 @@ class TouhouDBClient:
         query: str,
         *,
         max_results: int = 5,
+        max_attempts: int | None = None,
     ) -> list[ArtistDetail]:
         """
         Text search for artists/circles by name.
 
-        Uses ``GET /api/artists`` with ``nameMatchMode=Words``.
+        Uses ``GET /api/artists`` with ``nameMatchMode=Auto``, not exact-only matching.
         Returns enough detail to identify the TouhouDB artist ID for use
         as a filter in ``search_songs`` / ``search_albums``.
         """
@@ -549,7 +552,7 @@ class TouhouDBClient:
             "maxResults": max_results,
             "getTotalCount": "false",
         }
-        data = await self._get("/artists", **params)
+        data = await self._get("/artists", max_attempts=max_attempts, **params)
         page = ArtistDetailList.model_validate(data)
         return page.items
 

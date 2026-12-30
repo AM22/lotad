@@ -15,7 +15,10 @@ from lotad.db.models import playlist_songs as ps_table
 from lotad.db.models import songs as songs_table
 from lotad.db.models import youtube_videos as yt_table
 from lotad.db.session import get_engine
-from lotad.ingestion.mappers import ingest_song_from_llm_classification
+from lotad.ingestion.mappers import (
+    AmbiguousStubMetadataError,
+    ingest_song_from_llm_classification,
+)
 from lotad.ingestion.pipeline import IngestPipeline
 from lotad.ingestion.youtube_client import PlaylistItem
 from lotad.tasks import manager
@@ -334,22 +337,27 @@ async def _do_ingest_stub(
         return
 
     engine = get_engine()
-    with engine.begin() as conn:
-        yt_db_id = conn.execute(
-            sa.select(yt_table.c.id).where(yt_table.c.video_id == video_row["video_id"])
-        ).scalar_one_or_none()
+    try:
+        with engine.begin() as conn:
+            yt_db_id = conn.execute(
+                sa.select(yt_table.c.id).where(yt_table.c.video_id == video_row["video_id"])
+            ).scalar_one_or_none()
 
-        if yt_db_id is None:
-            console.print("[red]Could not find youtube_videos.id for this video.[/red]")
-            return
+            if yt_db_id is None:
+                console.print("[red]Could not find youtube_videos.id for this video.[/red]")
+                return
 
-        song_id = ingest_song_from_llm_classification(
-            classification,
-            playlist_db_id,
-            yt_db_id,
-            conn,
-            duration_seconds=video_row.get("duration_seconds"),
-        )
-        manager.resolve_ingest_failed(conn, task_id, song_id=song_id)
+            song_id = ingest_song_from_llm_classification(
+                classification,
+                playlist_db_id,
+                yt_db_id,
+                conn,
+                duration_seconds=video_row.get("duration_seconds"),
+            )
+            manager.resolve_ingest_failed(conn, task_id, song_id=song_id)
+    except AmbiguousStubMetadataError as exc:
+        raise click.ClickException(
+            f"{exc} No stub was inserted; task #{task_id} remains open."
+        ) from exc
 
     console.print(f"[green]✓ Inserted stub song (id={song_id}). Task #{task_id} resolved.[/green]")
