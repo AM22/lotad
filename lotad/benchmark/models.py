@@ -2,19 +2,39 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
-Outcome = Literal["match", "stub", "review", "exclude"]
-
-
-class Record(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+from lotad.agents.shared_contracts import (
+    Candidate as Candidate,
+)
+from lotad.agents.shared_contracts import (
+    Decision as Decision,
+)
+from lotad.agents.shared_contracts import (
+    Extraction as Extraction,
+)
+from lotad.agents.shared_contracts import (
+    Outcome as Outcome,
+)
+from lotad.agents.shared_contracts import (
+    Record as Record,
+)
+from lotad.agents.shared_contracts import (
+    Track as Track,
+)
+from lotad.agents.shared_contracts import (
+    Video as Video,
+)
+from lotad.agents.shared_contracts import (
+    digest as digest,
+)
+from lotad.agents.shared_contracts import (
+    strict_schema as strict_schema,
+)
 
 
 class SeverityWeights(Record):
@@ -26,55 +46,6 @@ class SeverityWeights(Record):
     version_mismatch: float = Field(default=2, gt=0, allow_inf_nan=False)
     failure: float = Field(default=1, gt=0, allow_inf_nan=False)
     mistaken_exclusion: float = Field(default=5, gt=0, allow_inf_nan=False)
-
-
-class Track(Record):
-    title: str
-    circle_name: str | None = None
-    timestamp_seconds: int | None = None
-
-
-class Extraction(Record):
-    video_type: Literal["single_song", "full_album", "composite_tracks", "preview", "unknown"]
-    confidence_in_classification: Literal["HIGH", "MEDIUM", "LOW"]
-    song_title: str | None = None
-    circle_name: str | None = None
-    arranger_names: list[str] = Field(default_factory=list)
-    vocalist_names: list[str] = Field(default_factory=list)
-    lyricist_names: list[str] = Field(default_factory=list)
-    album_title: str | None = None
-    release_date: str | None = None
-    release_event: str | None = None
-    original_song_names: list[str] = Field(default_factory=list)
-    original_game_name: str | None = None
-    bpm: int | None = None
-    tracks: list[Track] = Field(default_factory=list)
-    is_original_composition: bool | None = None
-    extraction_notes: str | None = None
-
-
-class Video(Record):
-    video_id: str
-    title: str
-    description: str = ""
-    channel_name: str | None = None
-    duration_seconds: int | None = None
-    is_album_hint: bool = False
-    comments: list[str] = Field(default_factory=list)
-
-
-class Candidate(Record):
-    id: int
-    entity_type: Literal["song", "album"] = "song"
-    name: str
-    aliases: list[str] = Field(default_factory=list)
-    artist_names: list[str] = Field(default_factory=list)
-    artist_aliases: list[str] = Field(default_factory=list)
-    artist_credits: list[str] = Field(default_factory=list)
-    album_names: list[str] = Field(default_factory=list)
-    duration_seconds: int | None = None
-    song_type: str | None = None
-    track_ids: list[int] = Field(default_factory=list)
 
 
 class Labels(Record):
@@ -234,23 +205,6 @@ class Variant(Record):
         return f"{self.model.name}/{self.effort}/{self.prompt}/{arm}"
 
 
-class Decision(Record):
-    action: Outcome
-    # Namespaced IDs avoid confusing album IDs with song IDs.
-    matches: list[str] = Field(default_factory=list)
-    reason: str
-
-    @model_validator(mode="after")
-    def decision_shape(self) -> Decision:
-        if self.action == "match" and not self.matches:
-            raise ValueError("match requires at least one candidate")
-        if self.action != "match" and self.matches:
-            raise ValueError("Only match can contain selected matches")
-        if len(set(self.matches)) != len(self.matches):
-            raise ValueError("Duplicate selections are not allowed")
-        return self
-
-
 class Usage(Record):
     input_tokens: int = Field(default=0, ge=0)  # uncached input only
     cache_read_tokens: int = Field(default=0, ge=0)
@@ -271,14 +225,6 @@ def candidate_key(candidate: Candidate) -> str:
     return f"{candidate.entity_type}:{candidate.id}"
 
 
-def digest(value: Any) -> str:
-    if isinstance(value, BaseModel):
-        value = value.model_dump(mode="json")
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, ensure_ascii=False).encode()
-    ).hexdigest()
-
-
 def read_dataset(path: Path) -> Dataset:
     return Dataset.model_validate_json(path.read_text())
 
@@ -291,23 +237,3 @@ def variants(matrix: Matrix) -> list[Variant]:
         for p in matrix.prompts
         for f in matrix.feedback
     ]
-
-
-def strict_schema(model: type[BaseModel]) -> dict[str, Any]:
-    """Both APIs require all object keys, with null representing optional values."""
-    schema = model.model_json_schema()
-
-    def visit(value: Any) -> None:
-        if isinstance(value, dict):
-            value.pop("default", None)
-            if value.get("type") == "object":
-                value["additionalProperties"] = False
-                value["required"] = list(value.get("properties", {}))
-            for nested in value.values():
-                visit(nested)
-        elif isinstance(value, list):
-            for nested in value:
-                visit(nested)
-
-    visit(schema)
-    return schema

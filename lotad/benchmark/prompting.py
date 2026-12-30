@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from importlib.resources import files
 
+from lotad.agents import shared_prompts
 from lotad.benchmark.models import Candidate, Case, Extraction, candidate_key
 
 EXTRACTION_PROMPTS = {"legacy_corrected", "simplified", "simplified_old", "simplified_v2"}
@@ -15,6 +16,7 @@ FEEDBACK_ADDENDA = {
 
 
 def prompt_text(name: str) -> str:
+    # Experiment variants stay independent of the explicitly selected production defaults.
     if name not in {*EXTRACTION_PROMPTS, "feedback", *FEEDBACK_ADDENDA.values()}:
         raise ValueError(f"Unknown prompt: {name}")
     return files("lotad.benchmark").joinpath("prompts", name + ".txt").read_text(encoding="utf-8")
@@ -38,11 +40,4 @@ def candidate_input(candidate: Candidate) -> dict:
 
 
 def feedback_input(case: Case, extraction: Extraction) -> str:
-    return json.dumps(
-        {
-            "video": case.video.model_dump(mode="json"),
-            "extraction": extraction.model_dump(mode="json"),
-            "candidates": [candidate_input(c) for c in case.candidates],
-        },
-        ensure_ascii=False,
-    )
+    return shared_prompts.feedback_input(case.video, extraction, case.candidates)

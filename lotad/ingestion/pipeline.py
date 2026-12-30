@@ -35,7 +35,7 @@ import sqlalchemy as sa
 from sqlalchemy import Connection
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from lotad.agents.llm_extractor import VideoType
+from lotad.agents.shared_extraction import VideoType
 from lotad.config import Settings, get_settings
 from lotad.db.models import (
     SourceType,

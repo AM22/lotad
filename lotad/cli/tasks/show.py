@@ -115,6 +115,33 @@ def _render_ingest_failed_section(
 
     llm_match = data.get("llm_match")
     llm_cls = data.get("llm_classification")
+    decision = (llm_match or {}).get("decision") or {}
+    if decision:
+        from rich.markup import escape
+
+        lines.append(f"[bold]Recommendation: {escape(decision['action'])}[/bold]")
+        lines.append(escape(decision.get("reason", "")))
+        metadata = (llm_match or {}).get("llm_metadata") or {}
+        if metadata:
+            lines.append(
+                f"  Model: {escape(str(metadata.get('model', '?')))} / "
+                f"{escape(str(metadata.get('effort', '?')))}"
+            )
+            context = metadata.get("comment_context") or {}
+            if context.get("requested"):
+                lines.append(
+                    f"  Comments: {escape(str(context.get('status', '?')))} "
+                    f"({len(context.get('comments', []))} supplied)"
+                )
+        lines.append("")
+    if decision.get("action") == "match" and (llm_match or {}).get("track_results"):
+        assert llm_match is not None
+        lines.append("[bold underline]Composite matches (recording order)[/bold underline]")
+        for index, track in enumerate(llm_match["track_results"], 1):
+            best = track.get("best_match") or {}
+            lines.append(f"  {index}. #{best.get('touhoudb_id', '?')} — {best.get('name', '?')}")
+        lines.append(f"  → Run [cyan]lotad tasks resolve {task_id}[/cyan] to review and ingest")
+        return
     if llm_match and llm_match.get("best_match"):
         best = llm_match["best_match"]
         conf = llm_match.get("confidence", "?")
@@ -183,7 +210,8 @@ def _render_ingest_failed_section(
                     if field == "extraction_notes"
                     else f"  {label:<12}: {display}"
                 )
-        lines.append(f"  → Run [cyan]lotad tasks resolve {task_id}[/cyan] to insert stub")
+        next_step = "review this recommendation" if decision else "insert stub"
+        lines.append(f"  → Run [cyan]lotad tasks resolve {task_id}[/cyan] to {next_step}")
     else:
         lines.append(
             f"[dim]Not enriched yet — run [cyan]lotad tasks enrich --id {task_id}[/cyan][/dim]"
