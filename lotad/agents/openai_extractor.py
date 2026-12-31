@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from lotad.agents.catalog_search import circle_search_name, search_name, title_search_names
 from lotad.agents.openai_api import build_openai_request
 from lotad.agents.openai_feedback_repairs import (
     RETRIEVAL_FIELDS,
@@ -35,7 +36,6 @@ from lotad.agents.shared_extraction import (
     VideoClassification,
     VideoType,
     _description_is_sufficient,
-    _normalize_search_title,
 )
 from lotad.agents.shared_prompts import feedback_input, prompt_text
 from lotad.agents.touhoudb_artist_context import (
@@ -313,13 +313,7 @@ class OpenAIExtractor(BaseExtractor):
     async def _artist_filters(self, extracted: Extraction, conn: Connection | None) -> list[int]:
         names = list(extracted.arranger_names)[:2] + list(extracted.vocalist_names)[:1]
         if extracted.circle_name:
-            # Normalize only the lookup query so stray LLM parentheticals do not hide matches.
-            circle = re.sub(
-                r"\s*\([^)]*\)",
-                lambda m: "" if m.group().isascii() else m.group(),
-                extracted.circle_name,
-            ).strip()
-            names.insert(0, circle or extracted.circle_name.strip())
+            names.insert(0, circle_search_name(extracted.circle_name))
         ids = []
         for name in dict.fromkeys(names):
             artist_id = await self._resolve_artist_id(name, conn)
@@ -429,27 +423,37 @@ class OpenAIExtractor(BaseExtractor):
                 details[f"album:{album.id}"] = album
                 searches.append({"entity": "album", "linked_id": album_id, "ids": [album.id]})
         for entity, title in dict.fromkeys(queries):
-            query = _normalize_search_title(title or "")
-            if not query:
-                continue
-            for artist_id in [*filters, None]:
-                if entity == "album":
-                    found: list[Any] = await self._tdb.search_albums(
-                        query, artist_id=artist_id, max_results=5
+            for variant, query in enumerate(title_search_names(title or "")):
+                found: list[SongDetail] | list[AlbumDetail] = []
+                for artist_id in [*filters, None]:
+                    if entity == "album":
+                        found = await self._tdb.search_albums(
+                            query, artist_id=artist_id, max_results=5
+                        )
+                    else:
+                        found = await self._tdb.search_songs(
+                            query, artist_id=artist_id, max_results=5
+                        )
+                    searches.append(
+                        {
+                            "entity": entity,
+                            "title": title,
+                            "query": query,
+                            "variant": variant,
+                            "artist_id": artist_id,
+                            "ids": [d.id for d in found],
+                        }
                     )
-                else:
-                    found = await self._tdb.search_songs(query, artist_id=artist_id, max_results=5)
-                searches.append(
-                    {
-                        "entity": entity,
-                        "query": query,
-                        "artist_id": artist_id,
-                        "ids": [d.id for d in found],
-                    }
-                )
-                for detail in found:
-                    details[f"{entity}:{detail.id}"] = detail
-                if found:
+                    for detail in found:
+                        details[f"{entity}:{detail.id}"] = detail
+                    if found:
+                        break
+                # A broad page is not a reason to abandon a more useful title variant.
+                if any(
+                    search_name(name).casefold() == query.casefold()
+                    for detail in found
+                    for name in [detail.name, *detail.additionalNames.split(",")]
+                ):
                     break
         return [catalog_candidate(d) for d in details.values()], details, searches
 
