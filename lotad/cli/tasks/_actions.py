@@ -256,6 +256,7 @@ async def _do_ingest_composite(
     console.print(f"\nIngesting {len(touhoudb_ids)} tracks from composite video...")
     settings = get_settings()
     success_count = 0
+    skipped_count = 0
 
     # Timestamps are computed incrementally: for each track, the timestamp is
     # either the LLM hint (if provided) or the running cumulative offset.  We
@@ -282,19 +283,27 @@ async def _do_ingest_composite(
                     position=0,
                     is_available=True,
                 )
-                ok = await pipeline.ingest_video(
+                result = await pipeline.ingest_video_result(
                     item,
                     playlist_db_id=playlist_db_id,
                     bulk_match={item.video_id: tdb_id},
                     video_type_hint=video_type,
                     youtube_timestamp_seconds=ts,
                 )
-                status_str = "[green]✓[/green]" if ok else "[red]✗[/red]"
-                ts_str = f" @ {ts // 60}:{ts % 60:02d}" if ts is not None else ""
-                console.print(f"  {status_str} TouhouDB #{tdb_id}{ts_str}")
-                if ok:
-                    success_count += 1
-                    # Advance cursor using the song's duration now that it's in our DB
+                if result.playlist_association_skipped:
+                    skipped_count += 1
+                    console.print(
+                        f"  [yellow]! TouhouDB #{tdb_id} skipped: "
+                        "standalone playlist association already exists[/yellow]"
+                    )
+                else:
+                    status_str = "[green]✓[/green]" if result.matched else "[red]✗[/red]"
+                    ts_str = f" @ {ts // 60}:{ts % 60:02d}" if ts is not None else ""
+                    console.print(f"  {status_str} TouhouDB #{tdb_id}{ts_str}")
+                    if result.matched:
+                        success_count += 1
+                if result.matched:
+                    # Skipped assignments still occupy time in this composite upload.
                     dur = dur_conn.execute(
                         sa.select(songs_table.c.duration_seconds).where(
                             songs_table.c.touhoudb_id == tdb_id
@@ -310,11 +319,17 @@ async def _do_ingest_composite(
                             )
                         cursor = None
 
-    if success_count > 0:
+    if success_count + skipped_count > 0:
         with get_engine().begin() as conn:
             manager.resolve_ingest_failed(conn, task_id, song_id=0)
+        assignment_label = "assignment" if skipped_count == 1 else "assignments"
+        skipped_summary = (
+            f" Skipped {skipped_count} existing standalone {assignment_label}."
+            if skipped_count
+            else ""
+        )
         console.print(
-            f"[green]Ingested {success_count}/{len(touhoudb_ids)} tracks. "
+            f"[green]Ingested {success_count}/{len(touhoudb_ids)} tracks.{skipped_summary} "
             f"Task #{task_id} resolved.[/green]"
         )
     else:

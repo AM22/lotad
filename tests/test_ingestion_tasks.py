@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
-from unittest.mock import MagicMock
+from io import StringIO
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import click
 import pytest
 import sqlalchemy as sa
 from click.testing import CliRunner
+from rich.console import Console
 
-from lotad.cli.tasks import _wizards
-from lotad.db.models import TaskType, tasks
-from lotad.ingestion.pipeline import IngestPipeline
+from lotad.agents.shared_extraction import VideoType
+from lotad.cli.tasks import _actions, _wizards
+from lotad.db.models import SourceType, TaskType, playlist_songs, tasks
+from lotad.ingestion import pipeline as ingestion_pipeline
+from lotad.ingestion.pipeline import IngestPipeline, VideoIngestResult
+from lotad.ingestion.youtube_client import PlaylistItem
 from tests.test_playlist_sync import sync_db as sync_db
 
 
@@ -112,3 +118,88 @@ def test_fill_missing_info_retry_uses_open_transaction(sync_db, monkeypatch):
         {"task": {"data": {"original_touhoudb_ids": [200]}}},
     )
     retry.assert_called_once()
+
+
+@pytest.mark.parametrize("matched", [False, True])
+@pytest.mark.parametrize("standalone_exists", [False, True])
+async def test_ingest_result_distinguishes_skipped_assignment(
+    sync_db, monkeypatch, matched, standalone_exists
+):
+    if standalone_exists:
+        with sync_db.begin() as conn:
+            conn.execute(playlist_songs.update().values(source_type=SourceType.INDIVIDUAL_VIDEO))
+    pipeline = object.__new__(IngestPipeline)
+    pipeline._engine = sync_db
+    pipeline._tdb = SimpleNamespace(
+        lookup_by_youtube_url=AsyncMock(return_value={} if matched else None)
+    )
+    monkeypatch.setattr(pipeline, "_upsert_youtube_video", lambda item, conn: 2)
+    monkeypatch.setattr(ingestion_pipeline, "apply_touhoudb_detail", AsyncMock(return_value=1))
+    kwargs = {"playlist_db_id": 2, "video_type_hint": VideoType.COMPOSITE_TRACKS}
+    item = PlaylistItem(video_id="new", title="Composite", position=0)
+
+    result = await pipeline.ingest_video_result(item, **kwargs)
+    assert result.matched is matched
+    assert result.playlist_association_skipped is (matched and standalone_exists)
+    # Sync and single-song callers retain the boolean contract, including skips.
+    assert await pipeline.ingest_video(item, **kwargs) is matched
+
+
+@pytest.mark.parametrize(
+    ("results", "expected_ingested", "expected_skipped"),
+    [
+        ([VideoIngestResult(True), VideoIngestResult(True, True), VideoIngestResult(True)], 2, 1),
+        ([VideoIngestResult(True, True)] * 3, 0, 3),
+        ([VideoIngestResult(True)] * 3, 3, 0),
+        ([VideoIngestResult(False)] * 3, 0, 0),
+    ],
+)
+async def test_composite_output_reports_skips_and_keeps_timestamps(
+    monkeypatch, results, expected_ingested, expected_skipped
+):
+    output = StringIO()
+    monkeypatch.setattr(_actions, "console", Console(file=output, width=140, color_system=None))
+    engine = MagicMock()
+    duration_conn = engine.connect.return_value.__enter__.return_value
+    duration_conn.execute.return_value.scalar_one_or_none.side_effect = [180, 240, 100]
+    monkeypatch.setattr(_actions, "get_engine", lambda: engine)
+    monkeypatch.setattr(_actions, "get_settings", lambda: object())
+    factory = MagicMock()
+    ingest = AsyncMock(side_effect=results)
+    factory.return_value.__aenter__.return_value.ingest_video_result = ingest
+    monkeypatch.setattr(_actions, "IngestPipeline", factory)
+    resolve = MagicMock()
+    monkeypatch.setattr(_actions.manager, "resolve_ingest_failed", resolve)
+
+    await _actions._do_ingest_composite(
+        123,
+        {"playlist_db_id": 2},
+        {"video_id": "composite"},
+        [12345, 12346, 12347],
+        video_type=VideoType.COMPOSITE_TRACKS,
+    )
+
+    text = output.getvalue()
+    assert text.count("skipped: standalone playlist association already exists") == expected_skipped
+    if expected_ingested + expected_skipped:
+        assert f"Ingested {expected_ingested}/3 tracks." in text
+        assert "Task #123 resolved." in text
+        resolve.assert_called_once_with(
+            engine.begin.return_value.__enter__.return_value, 123, song_id=0
+        )
+        assert [call.kwargs["youtube_timestamp_seconds"] for call in ingest.await_args_list] == [
+            0,
+            180,
+            420,
+        ]
+    else:
+        assert "Task remains open." in text
+        resolve.assert_not_called()
+        duration_conn.execute.assert_not_called()
+    if expected_skipped:
+        label = "assignment" if expected_skipped == 1 else "assignments"
+        assert f"Skipped {expected_skipped} existing standalone {label}." in text
+    if expected_skipped == 1:
+        assert "✓ TouhouDB #12345 @ 0:00" in text
+        assert "! TouhouDB #12346 skipped: standalone playlist association already exists" in text
+        assert "✓ TouhouDB #12347 @ 7:00" in text

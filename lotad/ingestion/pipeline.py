@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import re as _re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +174,14 @@ def _save_checkpoint(path: str, data: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class VideoIngestResult:
+    """Distinguish a catalog match from applying its playlist assignment."""
+
+    matched: bool
+    playlist_association_skipped: bool = False
+
+
 class IngestPipeline:
     """
     Orchestrates ingestion of a YouTube playlist into LOTAD.
@@ -302,6 +311,29 @@ class IngestPipeline:
         video_type_hint: VideoType | None = None,
         youtube_timestamp_seconds: int | None = None,
     ) -> bool:
+        """Ingest a video, returning whether a TouhouDB match was found.
+
+        A composite deferred to an existing standalone assignment still counts
+        as matched. Use ``ingest_video_result`` to report that distinction.
+        """
+        result = await self.ingest_video_result(
+            item,
+            playlist_db_id=playlist_db_id,
+            bulk_match=bulk_match,
+            video_type_hint=video_type_hint,
+            youtube_timestamp_seconds=youtube_timestamp_seconds,
+        )
+        return result.matched
+
+    async def ingest_video_result(
+        self,
+        item: PlaylistItem,
+        *,
+        playlist_db_id: int | None = None,
+        bulk_match: dict[str, int] | None = None,
+        video_type_hint: VideoType | None = None,
+        youtube_timestamp_seconds: int | None = None,
+    ) -> VideoIngestResult:
         """
         Ingest a single YouTube video.
 
@@ -322,8 +354,10 @@ class IngestPipeline:
                 particular song starts (for composite / album videos).  Written
                 to ``playlist_songs.youtube_timestamp_seconds``.
 
-        Returns True if a TouhouDB match was found, False otherwise.
+        Returns the catalog-match result and whether standalone precedence
+        skipped the playlist assignment. Song metadata can still be refreshed.
         """
+        playlist_association_skipped = False
         with self._engine.begin() as conn:
             # 0. Deleted / private videos: record the stub and create a task.
             if not item.is_available:
@@ -347,7 +381,7 @@ class IngestPipeline:
                 logger.info(
                     "Dropped video %s (%r) — created DROPPED_VIDEO task", item.video_id, item.title
                 )
-                return False
+                return VideoIngestResult(matched=False)
 
             # 1. Upsert youtube_videos row
             yt_video_id = self._upsert_youtube_video(item, conn)
@@ -376,7 +410,7 @@ class IngestPipeline:
                     conn,
                     related_video_id=yt_video_id,
                 )
-                return False
+                return VideoIngestResult(matched=False)
 
             if song_detail is None:
                 # No TouhouDB match — create a task for manual review (M4 LLM
@@ -400,7 +434,7 @@ class IngestPipeline:
                     conn,
                     related_video_id=yt_video_id,
                 )
-                return False
+                return VideoIngestResult(matched=False)
 
             # Determine composite flag: prefer explicit hint over heuristic.
             # Used by both integrity checks (suppress duration mismatch) and
@@ -425,7 +459,7 @@ class IngestPipeline:
             # 6. Create playlist_songs row (if playlist known)
             if playlist_db_id is not None:
                 source = SourceType.COMPOSITE_VIDEO if is_composite else SourceType.INDIVIDUAL_VIDEO
-                self._upsert_playlist_song(
+                assigned = self._upsert_playlist_song(
                     song_id=song_id,
                     playlist_db_id=playlist_db_id,
                     yt_video_id=yt_video_id,
@@ -433,8 +467,11 @@ class IngestPipeline:
                     youtube_timestamp_seconds=youtube_timestamp_seconds,
                     conn=conn,
                 )
+                playlist_association_skipped = not assigned
 
-        return True
+        return VideoIngestResult(
+            matched=True, playlist_association_skipped=playlist_association_skipped
+        )
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -476,7 +513,8 @@ class IngestPipeline:
         source: SourceType,
         conn: Connection,
         youtube_timestamp_seconds: int | None = None,
-    ) -> None:
+    ) -> bool:
+        """Return False only when an existing standalone assignment takes precedence."""
         # Serialize assignments of the same song, including its first playlist link.
         conn.execute(sa.select(songs.c.id).where(songs.c.id == song_id).with_for_update()).one()
         if source == SourceType.COMPOSITE_VIDEO:
@@ -497,7 +535,7 @@ class IngestPipeline:
                     song_id,
                     playlist_db_id,
                 )
-                return
+                return False
 
         # Check for existing active entry (removed_at IS NULL)
         existing = conn.execute(
@@ -525,7 +563,7 @@ class IngestPipeline:
             self._resolve_replaced_video_tasks(
                 conn, song_id, playlist_db_id, existing.youtube_video_id, yt_video_id
             )
-            return
+            return True
 
         # Mixed-source conflicts are automatic; equal-source conflicts still need review.
         other = conn.execute(
@@ -573,6 +611,7 @@ class IngestPipeline:
             .on_conflict_do_nothing()
         )
         retire_composite_playlist_links(conn, song_id)
+        return True
 
     def _resolve_replaced_video_tasks(
         self,
