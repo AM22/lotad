@@ -9,6 +9,7 @@ import click
 import sqlalchemy as sa
 from rich.markup import escape
 
+from lotad.agents.publication_date import publication_date
 from lotad.agents.shared_extraction import VideoClassification, VideoType
 from lotad.cli.originals import _resolve_original_song_chain_tasks
 from lotad.cli.tasks._actions import (
@@ -37,6 +38,8 @@ async def _resolve_ingest_failed(task_id: int, ctx: dict[str, Any]) -> None:
         console.print(
             f"Video: {video.get('title', '?')!r}  ({_fmt_duration(video.get('duration_seconds'))})"
         )
+        if video.get("published_at") is not None:
+            console.print(f"Video published: {publication_date(video['published_at'])} (UTC)")
     console.print()
 
     while True:

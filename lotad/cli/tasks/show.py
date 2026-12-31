@@ -8,6 +8,7 @@ from typing import Any
 import click
 from rich.panel import Panel
 
+from lotad.agents.publication_date import publication_date
 from lotad.cli.tasks._group import tasks
 from lotad.cli.tasks._shared import (
     _CONFIDENCE_COLOR,
@@ -57,6 +58,8 @@ def tasks_show(task_id: int) -> None:
         lines.append(f"  Title       : {video.get('title', '?')}")
         lines.append(f"  Channel     : {video.get('channel_name', '?')}")
         lines.append(f"  Duration    : {_fmt_duration(video.get('duration_seconds'))}")
+        if video.get("published_at") is not None:
+            lines.append(f"  Published   : {publication_date(video['published_at'])} (UTC)")
         lines.append(f"  URL         : https://youtube.com/watch?v={yt_id}")
         lines.append("")
 
@@ -195,6 +198,7 @@ def _render_ingest_failed_section(
         for field, label in [
             ("album_title", "Album"),
             ("release_event", "Event"),
+            ("release_date", "Release date"),
             ("original_song_names", "Originals"),
         ]:
             val = cls.get(field)
@@ -223,6 +227,7 @@ def _render_ingest_failed_section(
         for field, label in [
             ("album_title", "Album"),
             ("release_event", "Event"),
+            ("release_date", "Release date"),
             ("original_song_names", "Originals"),
             ("extraction_notes", "Notes"),
         ]:

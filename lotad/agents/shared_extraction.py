@@ -7,6 +7,7 @@ import logging
 import re
 import unicodedata
 from abc import ABC, abstractmethod
+from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -222,6 +223,7 @@ class BaseExtractor(ABC):
         is_album_hint: bool = False,
         conn: Connection | None = None,
         youtube_video_id: str | None = None,
+        published_at: datetime | None = None,
     ) -> MatchResult:
         """Extract and match using this backend."""
 

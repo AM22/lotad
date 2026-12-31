@@ -148,6 +148,38 @@ def _video_for_task(conn: Connection, task: Any) -> Any | None:
     )
 
 
+async def _fill_publication_dates(
+    engine: sa.Engine, youtube: YouTubeClient, video_ids: list[int]
+) -> None:
+    """Fill missing video dates before enrichment, with no transaction held during API calls."""
+    with engine.connect() as conn:
+        missing = (
+            conn.execute(
+                sa.select(yt_table.c.id, yt_table.c.video_id).where(
+                    yt_table.c.id.in_(video_ids), yt_table.c.published_at.is_(None)
+                )
+            )
+            .mappings()
+            .all()
+        )
+    if not missing:
+        return
+    dates = await asyncio.to_thread(
+        youtube.get_video_publication_dates, [row["video_id"] for row in missing]
+    )
+    if not dates:
+        return
+    with engine.begin() as conn:
+        for row in missing:
+            published_at = dates.get(row["video_id"])
+            if published_at is not None:
+                conn.execute(
+                    yt_table.update()
+                    .where(yt_table.c.id == row["id"], yt_table.c.published_at.is_(None))
+                    .values(published_at=published_at, updated_at=sa.func.now())
+                )
+
+
 def _enrichment_data(result: MatchResult) -> dict[str, Any]:
     # Replace both fields so a new review/stub/exclude cannot expose an older accepted match.
     return {
@@ -239,6 +271,11 @@ async def _run_enrich(
     unmatched = 0
 
     yt_client = YouTubeClient(settings)
+    await _fill_publication_dates(
+        engine,
+        yt_client,
+        [task["related_video_id"] for task in task_rows if task["related_video_id"] is not None],
+    )
 
     async with (
         TouhouDBClient.from_settings(settings) as tdb,
@@ -270,6 +307,7 @@ async def _run_enrich(
                         is_album_hint=data.get("is_album", False),
                         conn=match_conn,
                         youtube_video_id=video_row.get("video_id"),
+                        published_at=video_row.get("published_at"),
                     )
             except Exception as exc:
                 service = _identify_service(exc)
@@ -328,6 +366,7 @@ async def _run_enrich(
                         description=video_row.get("description") or "",
                         channel_name=video_row.get("channel_name") or "",
                         duration_seconds=video_row.get("duration_seconds"),
+                        published_at=video_row.get("published_at"),
                         position=0,
                         is_available=True,
                     )
