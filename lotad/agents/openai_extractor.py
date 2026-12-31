@@ -13,7 +13,12 @@ from typing import TYPE_CHECKING, Any, TypeVar
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from lotad.agents.catalog_search import circle_search_name, search_name, title_search_names
+from lotad.agents.catalog_search import (
+    circle_search_name,
+    search_name,
+    title_match_rank,
+    title_search_names,
+)
 from lotad.agents.openai_api import build_openai_request
 from lotad.agents.openai_feedback_repairs import (
     RETRIEVAL_FIELDS,
@@ -56,6 +61,8 @@ logger = logging.getLogger(__name__)
 OPENAI_URL = "https://api.openai.com/v1/responses"
 Output = TypeVar("Output", bound=BaseModel)
 COMMENT_TIMEOUT_SECONDS = 15.0
+MAX_ALBUM_SONG_DETAILS = 10
+MAX_ALBUM_SONGS_PER_TITLE = 3
 ALBUM_LINK = re.compile(r"https?://(?:www\.)?touhoudb\.com/Al/([1-9]\d*)\b", re.IGNORECASE)
 COMMENT_TOOL = {
     "type": "function",
@@ -455,7 +462,75 @@ class OpenAIExtractor(BaseExtractor):
                     for name in [detail.name, *detail.additionalNames.split(",")]
                 ):
                     break
+        await self._expand_album_tracks(
+            [title for entity, title in queries if entity == "song" and title], details, searches
+        )
         return [catalog_candidate(d) for d in details.values()], details, searches
+
+    async def _expand_album_tracks(
+        self,
+        titles: list[str],
+        details: dict[str, SongDetail | AlbumDetail],
+        searches: list[dict[str, Any]],
+    ) -> None:
+        """Hydrate promising track references; album membership is not a match decision."""
+        # Merge duplicate references before fetching, retaining every source album/title.
+        promising: dict[int, dict[str, Any]] = {}
+        for album in details.values():
+            if not isinstance(album, AlbumDetail):
+                continue
+            for track in album.tracks:
+                if not track.song:
+                    continue
+                names = [track.name, track.song.name, *track.song.additionalNames.split(",")]
+                for title in dict.fromkeys(titles):
+                    rank = title_match_rank(title, names)
+                    if rank is None:
+                        continue
+                    entry = promising.setdefault(
+                        track.song.id,
+                        {"rank": rank, "album_ids": [], "titles": []},
+                    )
+                    entry["rank"] = min(entry["rank"], rank)
+                    if album.id not in entry["album_ids"]:
+                        entry["album_ids"].append(album.id)
+                    if title not in entry["titles"]:
+                        entry["titles"].append(title)
+        attempted = 0
+        title_counts = dict.fromkeys(titles, 0)
+        # Full title/alias matches precede broad core-title overlaps. Stable ties retain
+        # catalog order; the caps limit added calls even for common titles/large albums.
+        for song_id, entry in sorted(promising.items(), key=lambda item: item[1]["rank"]):
+            trace = {
+                "entity": "song",
+                "source": "album_track",
+                "linked_id": song_id,
+                "album_ids": entry["album_ids"],
+                "titles": entry["titles"],
+                "ids": [],
+            }
+            if f"song:{song_id}" in details:
+                trace.update(status="already_candidate", ids=[song_id])
+            elif attempted >= MAX_ALBUM_SONG_DETAILS or all(
+                title_counts[title] >= MAX_ALBUM_SONGS_PER_TITLE for title in entry["titles"]
+            ):
+                trace.update(status="limit_reached")
+            else:
+                attempted += 1
+                for title in entry["titles"]:
+                    title_counts[title] += 1
+                try:
+                    song = await self._tdb.get_song(song_id)
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code != 404:
+                        raise
+                    trace.update(status="not_found")
+                else:
+                    if song.id != song_id:
+                        raise ValueError("TouhouDB returned a different song than requested")
+                    details[f"song:{song.id}"] = song
+                    trace.update(status="found", ids=[song.id])
+            searches.append(trace)
 
     async def find_match(
         self,

@@ -52,6 +52,7 @@ def tdb():
         search_songs=AsyncMock(return_value=[]),
         search_albums=AsyncMock(return_value=[]),
         get_album=AsyncMock(),
+        get_song=AsyncMock(side_effect=lambda song_id: SongDetail(id=song_id, name="Track")),
     )
 
 
@@ -755,6 +756,41 @@ async def test_album_classification_can_be_repaired_without_auto_ingesting(
     assert result.album_track_touhoudb_ids == [11, 12]
     evidence = json.loads(json.loads(route.calls[1].request.content)["input"][1]["content"])
     assert [t["title"] for t in evidence["album_tracklists"]["album:7"]] == ["One", "Two"]
+
+
+@pytest.mark.parametrize("repair", [False, True])
+async def test_feedback_can_select_hydrated_album_song(settings, tdb, respx_mock, repair):
+    tdb.search_albums.return_value = [
+        AlbumDetail(
+            id=10,
+            name="Release",
+            tracks=[{"song": {"id": 11, "name": "Song"}}],
+        )
+    ]
+    tdb.get_song.return_value = SongDetail(id=11, name="Song", lengthSeconds=301)
+    start = extraction(song_title="Wrong" if repair else "Song", album_title="Release")
+    replies = [httpx.Response(200, json=completion(start))]
+    if repair:
+        replies.append(
+            httpx.Response(200, json=completion(corrected_decision("song_title", "Song")))
+        )
+    replies.append(
+        httpx.Response(
+            200,
+            json=completion(
+                Decision(action="match", matches=["song:11"], reason="Title and recording context")
+            ),
+        )
+    )
+    route = respx_mock.post(OPENAI_URL).mock(side_effect=replies)
+    result = await find(OpenAIExtractor(settings, tdb))
+    assert result.decision.action == "match" and _can_auto_ingest(result)
+    assert result.best_match.touhoudb_id == 11 and result.classification.song_title == "Song"
+    evidence = json.loads(json.loads(route.calls[-1].request.content)["input"][1]["content"])
+    assert {c["key"] for c in evidence["candidates"]} == {"album:10", "song:11"}
+    assert result.llm_metadata["searches"][-1]["source"] == "album_track"
+    if repair:
+        assert result.llm_metadata["metadata_repair"]["retrieval_repeated"] is True
 
 
 @pytest.mark.parametrize("failure", ["corrections", "truncated", "retrieval"])
