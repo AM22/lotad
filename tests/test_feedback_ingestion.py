@@ -1111,6 +1111,8 @@ async def test_unchanged_correction_does_not_add_a_model_call(settings, tdb, res
 async def test_effective_prompts_match_stage_capabilities(
     settings, tdb, respx_mock, repairs, lookup
 ):
+    from importlib.resources import files
+
     from lotad.agents.shared_prompts import prompt_text
     from lotad.agents.touhoudb_artist_context import ARTIST_LOOKUP_GUIDANCE
 
@@ -1140,6 +1142,13 @@ async def test_effective_prompts_match_stage_capabilities(
     route = respx_mock.post(OPENAI_URL).mock(side_effect=responses)
     result = await find(OpenAIExtractor(settings, tdb))
     requests = [json.loads(call.request.content) for call in route.calls]
+    boundary_guidance = (
+        files("lotad.agents")
+        .joinpath("prompts", "recording_boundaries.txt")
+        .read_text(encoding="utf-8")
+    )
+    # Both the correction-capable call and the final decision need the medley rule.
+    assert all(boundary_guidance in request["input"][0]["content"] for request in requests)
     first, feedback = requests[:2]
     first_prompt = " ".join(first["input"][0]["content"].split())
     feedback_prompt = " ".join(feedback["input"][0]["content"].split())

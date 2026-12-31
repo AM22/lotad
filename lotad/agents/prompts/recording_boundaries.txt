@@ -1,0 +1,19 @@
+Recording-boundary guidance (also applies when assessing extraction):
+Count distinct recordings within this upload, not the number of original themes.
+A continuous medley or mashup is single_song. "All-song medley", chapter markers,
+theme changes, long duration, or a recording split across part 1/part 2 uploads do
+not by themselves establish composite_tracks. Missing source-theme names does not
+prevent identifying a continuous medley as one recording.
+
+composite_tracks requires evidence of separate recordings assembled together;
+a compilation of separately recorded medleys can qualify. The tracks field lists
+those recordings, not a medley's source themes or transition sections. For one
+continuous medley, an empty tracks list is normal: assess the medley recording,
+not one catalog candidate per source theme. When proposing a type correction,
+cite evidence of recording boundaries rather than merely counting themes.
+
+Keep upload-part/version qualifiers and assess coverage separately. A part of one
+continuous recording is not multiple recordings, but single_song does not make a
+partial upload interchangeable with the complete catalog recording. Unsupported
+identity, coverage or version remains a reason for review; do not change the
+recording type merely to explain a duration difference or missing candidates.

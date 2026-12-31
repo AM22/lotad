@@ -11,7 +11,11 @@ from lotad.agents.shared_contracts import Candidate, Extraction, Video
 def prompt_text(name: str) -> str:
     if name not in {"simplified", "feedback"}:
         raise ValueError("Unknown metadata prompt")
-    return files("lotad.agents").joinpath("prompts", name + ".txt").read_text(encoding="utf-8")
+    prompts = files("lotad.agents").joinpath("prompts")
+    base = prompts.joinpath(name + ".txt").read_text(encoding="utf-8")
+    # Feedback must use the same recording boundaries as extraction, including repairs.
+    boundaries = prompts.joinpath("recording_boundaries.txt").read_text(encoding="utf-8")
+    return base + "\n" + boundaries
 
 
 def feedback_input(video: Video, extraction: Extraction, candidates: list[Candidate]) -> str:
