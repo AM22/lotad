@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
@@ -31,6 +32,7 @@ class PlaylistItem(BaseModel):
     channel_id: str = ""
     channel_name: str = ""
     duration_seconds: int | None = None  # filled in by a separate videos.list call
+    published_at: datetime | None = None  # video publication, never playlist insertion
     position: int = 0  # 0-based position in the playlist
     playlist_item_id: str = ""  # YouTube's playlist item resource ID
     # False when YouTube returns a "Deleted video" or "Private video" stub.
@@ -50,6 +52,17 @@ def _parse_iso8601_duration(duration: str) -> int | None:
     minutes = int(m.group(2) or 0)
     seconds = int(m.group(3) or 0)
     return hours * 3600 + minutes * 60 + seconds
+
+
+def _parse_published_at(raw: str | None) -> datetime | None:
+    """Keep the API's publication timestamp in UTC; absent/invalid evidence stays unknown."""
+    if not raw:
+        return None
+    try:
+        value = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return value.astimezone(UTC) if value.tzinfo is not None else None
 
 
 class YouTubeClient:
@@ -143,6 +156,10 @@ class YouTubeClient:
                     channel_id=snippet.get("videoOwnerChannelId", ""),
                     channel_name=snippet.get("videoOwnerChannelTitle", ""),
                     duration_seconds=durations.get(vid),
+                    # snippet.publishedAt is when the item was added to the playlist.
+                    published_at=_parse_published_at(
+                        item.get("contentDetails", {}).get("videoPublishedAt")
+                    ),
                     position=snippet.get("position", yielded),
                     playlist_item_id=item.get("id", ""),
                     is_available=is_available,
@@ -188,8 +205,38 @@ class YouTubeClient:
             channel_id=snippet.get("channelId", ""),
             channel_name=snippet.get("channelTitle", ""),
             duration_seconds=_parse_iso8601_duration(raw_duration) if raw_duration else None,
+            published_at=_parse_published_at(snippet.get("publishedAt")),
             is_available=title not in ("Deleted video", "Private video"),
         )
+
+    def get_video_publication_dates(self, video_ids: list[str]) -> dict[str, datetime]:
+        """Best-effort batched dates for older stored videos, without replacing metadata."""
+        dates: dict[str, datetime] = {}
+        unique_ids = list(dict.fromkeys(video_ids))
+        for start in range(0, len(unique_ids), 50):
+            batch = unique_ids[start : start + 50]
+            try:
+                response = (
+                    self._service.videos()
+                    .list(
+                        part="snippet",
+                        id=",".join(batch),
+                        maxResults=50,
+                        fields="items(id,snippet/publishedAt)",
+                    )
+                    .execute()
+                )
+            except Exception as exc:
+                # Dates are optional; don't fail enrichment or exhaust quota with retries.
+                logger.warning(
+                    "YouTube publication-date lookup failed (%s); continuing", type(exc).__name__
+                )
+                break
+            for item in response.get("items", []):
+                published_at = _parse_published_at(item.get("snippet", {}).get("publishedAt"))
+                if item.get("id") in batch and published_at is not None:
+                    dates[item["id"]] = published_at
+        return dates
 
     def get_video_comments(
         self,

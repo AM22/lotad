@@ -488,6 +488,7 @@ class IngestPipeline:
                 description=item.description or None,
                 duration_seconds=item.duration_seconds,
                 is_available=item.is_available,
+                published_at=item.published_at,
             )
             .on_conflict_do_update(
                 index_elements=["video_id"],
@@ -497,6 +498,9 @@ class IngestPipeline:
                     "channel_name": item.channel_name or None,
                     "duration_seconds": item.duration_seconds,
                     "is_available": item.is_available,
+                    "published_at": sa.func.coalesce(
+                        item.published_at, youtube_videos.c.published_at
+                    ),
                     "updated_at": sa.func.now(),
                 },
             )

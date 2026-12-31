@@ -284,6 +284,8 @@ class _PlaylistSyncer:
                         description=yt_item.description or None,
                         duration_seconds=yt_item.duration_seconds,
                     )
+                if yt_item.published_at is not None:
+                    values["published_at"] = yt_item.published_at
                 # Polling does not imply a metadata change; unavailable stubs
                 # must retain the last known title and description.
                 values["updated_at"] = sa.case(

@@ -867,3 +867,30 @@ def test_sync_moving_standalone_supersedes_composite_in_destination(sync_db):
         assert row["youtube_video_id"] == 2
         assert row["source_type"] == SourceType.INDIVIDUAL_VIDEO
         assert row["youtube_timestamp_seconds"] is None
+
+
+def test_publication_date_survives_sync_and_manual_ingest_without_api_date(sync_db):
+    from datetime import UTC
+
+    published = datetime(2019, 12, 11, 1, 52, 31, tzinfo=UTC)
+    item = make_item().model_copy(update={"published_at": published})
+    syncer = make_syncer(sync_db, [item])
+    snap = snapshot(syncer)
+    syncer._update_kept_videos(snap, _compute_diff(snap), PerPlaylistOutcome())
+    syncer._yt = SimpleNamespace(list_playlist_items=lambda _pid, limit: iter([make_item()]))
+    snap = snapshot(syncer)
+    syncer._update_kept_videos(snap, _compute_diff(snap), PerPlaylistOutcome())
+    pipeline = IngestPipeline.__new__(IngestPipeline)
+    with sync_db.begin() as conn:
+        pipeline._upsert_youtube_video(make_item(), conn)
+        stored = conn.execute(
+            sa.select(youtube_videos.c.published_at).where(youtube_videos.c.id == 1)
+        ).scalar_one()
+        assert stored == published.replace(tzinfo=None)  # SQLite returns naive UTC.
+        pipeline._upsert_youtube_video(item.model_copy(update={"video_id": "first-fetch"}), conn)
+        inserted = conn.execute(
+            sa.select(youtube_videos.c.published_at).where(
+                youtube_videos.c.video_id == "first-fetch"
+            )
+        ).scalar_one()
+        assert inserted == stored
