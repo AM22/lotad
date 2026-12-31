@@ -212,6 +212,39 @@ async def test_resolve_original_chain_merges_sources_from_intermediate_nodes():
     assert fetch.call_count == 4
 
 
+@pytest.mark.parametrize(("root", "expected"), [(30747, [579]), (30615, [123, 579])])
+async def test_resolve_original_chain_reciprocal_notes(root: int, expected: list[int]) -> None:
+    graph = {
+        30747: _song(30747, 579),
+        30615: _song(30615, 123),
+        579: _song(579, None),
+        123: _song(123, None),
+    }
+    graph[30747].notes = SongNotes(
+        original="Some parts would go on to be used in [ﾑﾁﾑﾁﾀﾞｰ](https://touhoudb.com/S/30615)."
+    )
+    graph[30615].notes = SongNotes(
+        original="Uses some parts from [にとっにとっ！](https://touhoudb.com/S/30747)"
+    )
+    with patch.object(
+        TouhouDBClient, "get_song", AsyncMock(side_effect=lambda sid, **kw: graph[sid])
+    ):
+        client = object.__new__(TouhouDBClient)
+        assert await client.resolve_original_chain(root, strict=True) == expected
+
+
+def test_extract_additional_original_ids_filters_only_immediate_downstream_links() -> None:
+    song = _song(1, 2)
+    song.notes = SongNotes(
+        english=(
+            "This was later sampled in http://touhoudb.com/S/3 and uses [A](https://touhoudb.com/S/4).\n"
+            "It WAS LATER ARRANGED INTO [B](https://touhoudb.com/S/5)."
+        ),
+        original="Originals:\n[C](https://touhoudb.com/S/6)",
+    )
+    assert _extract_additional_original_ids(song) == {4, 6}
+
+
 @pytest.mark.parametrize("extra_cycle", [False, True])
 async def test_resolve_original_chain_rejects_cycles(extra_cycle):
     graph = {1: _song(1, 2), 2: _song(2, None if extra_cycle else 1), 3: _song(3, 1)}
