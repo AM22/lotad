@@ -18,6 +18,7 @@ from tenacity import RetryError
 
 from lotad.config import Settings, get_settings
 from lotad.db.models import (
+    SourceType,
     TaskStatus,
     TaskType,
     playlist_songs,
@@ -27,6 +28,7 @@ from lotad.db.models import (
 )
 from lotad.db.session import get_engine
 from lotad.ingestion.pipeline import IngestPipeline
+from lotad.ingestion.playlist_assignments import retire_composite_playlist_links
 from lotad.ingestion.touhoudb_client import OriginalChainError, TouhouDBClient
 from lotad.ingestion.youtube_client import PlaylistItem, YouTubeClient
 from lotad.sync.stub_retry import iter_retry_candidates, retry_stub_song
@@ -222,6 +224,7 @@ class _PlaylistSyncer:
                     sa.select(
                         playlist_songs.c.id.label("playlist_song_id"),
                         playlist_songs.c.song_id,
+                        playlist_songs.c.source_type,
                         youtube_videos.c.id.label("yt_db_id"),
                         youtube_videos.c.video_id,
                         youtube_videos.c.is_available,
@@ -390,11 +393,13 @@ class _PlaylistSyncer:
 
         for pid, target_pid, vid in applied:
             target_snap = snapshots[target_pid]
-            self._update_kept_videos(
-                target_snap,
-                _Diff(set(), set(), {vid}),
-                report.per_playlist[target_snap.playlist_name],
-            )
+            # Every moved composite track may have a preferred standalone upload.
+            if target_snap.db_rows[vid]:
+                self._update_kept_videos(
+                    target_snap,
+                    _Diff(set(), set(), {vid}),
+                    report.per_playlist[target_snap.playlist_name],
+                )
             report.per_playlist[snapshots[pid].playlist_name].moved_out += 1
             report.per_playlist[target_snap.playlist_name].moved_in += 1
             diffs[pid].removed_video_ids.discard(vid)
@@ -408,8 +413,20 @@ class _PlaylistSyncer:
         video_id: str,
     ) -> None:
         for row in source_snap.db_rows[video_id]:
+            # An explicitly removed standalone upload can still be replaced by a composite.
+            keep_individual = any(
+                old["song_id"] == row["song_id"]
+                and old["source_type"] == SourceType.INDIVIDUAL_VIDEO
+                for vid, rows in target_snap.db_rows.items()
+                if vid in target_snap.yt_items or not target_snap.complete
+                for old in rows
+            )
             _move_playlist_row(
-                conn, row["playlist_song_id"], target_snap.playlist_db_id, replace_existing=True
+                conn,
+                row["playlist_song_id"],
+                target_snap.playlist_db_id,
+                replace_existing=True,
+                keep_individual=keep_individual,
             )
         _auto_resolve_dropped_video_tasks(
             conn,
@@ -622,6 +639,7 @@ def _move_playlist_row(
     target_playlist_id: int,
     *,
     replace_existing: bool = False,
+    keep_individual: bool = True,
 ) -> None:
     """Move an active row while preserving composite provenance and timestamps."""
     row = (
@@ -632,7 +650,7 @@ def _move_playlist_row(
     if row["playlist_id"] == target_playlist_id:
         return
     existing = conn.execute(
-        sa.select(playlist_songs.c.id)
+        sa.select(playlist_songs.c.id, playlist_songs.c.source_type)
         .where(
             playlist_songs.c.song_id == row["song_id"],
             playlist_songs.c.playlist_id == target_playlist_id,
@@ -640,6 +658,13 @@ def _move_playlist_row(
         )
         .limit(1)
     ).first()
+    if existing is not None:
+        if row["source_type"] == SourceType.INDIVIDUAL_VIDEO:
+            replace_existing = (
+                replace_existing or existing.source_type == SourceType.COMPOSITE_VIDEO
+            )
+        elif existing.source_type == SourceType.INDIVIDUAL_VIDEO and keep_individual:
+            replace_existing = False
     if existing is not None and replace_existing:
         # The destination can already contain another upload of this song.
         # Preserve one active row and make its identity match the moved upload.
@@ -660,6 +685,7 @@ def _move_playlist_row(
     conn.execute(
         playlist_songs.update().where(playlist_songs.c.id == playlist_song_id).values(**values)
     )
+    retire_composite_playlist_links(conn, row["song_id"])
 
 
 def _create_dropped_video_task(

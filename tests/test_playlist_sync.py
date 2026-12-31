@@ -529,3 +529,341 @@ async def test_ingest_video_replacement_closes_only_matching_dropped_tasks(
                 .one()
             )
             assert link["youtube_video_id"] == 2
+
+
+@pytest.mark.parametrize("target_playlist", [1, 2])
+@pytest.mark.parametrize("individual_count", [1, 2])
+def test_composite_ingestion_preserves_standalone_assignments(
+    sync_db, target_playlist, individual_count
+):
+    pipeline = IngestPipeline.__new__(IngestPipeline)
+    with sync_db.begin() as conn:
+        conn.execute(
+            playlist_songs.update().values(
+                source_type=SourceType.INDIVIDUAL_VIDEO, youtube_timestamp_seconds=None, rank=7
+            )
+        )
+        if individual_count == 2:
+            conn.execute(
+                playlist_songs.insert().values(
+                    song_id=1,
+                    playlist_id=3,
+                    youtube_video_id=1,
+                    source_type=SourceType.INDIVIDUAL_VIDEO,
+                )
+            )
+        before = (
+            conn.execute(sa.select(playlist_songs).order_by(playlist_songs.c.id)).mappings().all()
+        )
+        for _ in range(2):
+            pipeline._upsert_playlist_song(
+                song_id=1,
+                playlist_db_id=target_playlist,
+                yt_video_id=2,
+                source=SourceType.COMPOSITE_VIDEO,
+                youtube_timestamp_seconds=120,
+                conn=conn,
+            )
+    with sync_db.connect() as conn:
+        after = (
+            conn.execute(sa.select(playlist_songs).order_by(playlist_songs.c.id)).mappings().all()
+        )
+        assert after == before
+        assert conn.scalar(sa.select(sa.func.count()).select_from(tasks)) == 0
+
+
+@pytest.mark.parametrize("target_playlist", [1, 2])
+def test_standalone_ingestion_retires_composites_and_resolves_old_conflict(
+    sync_db, target_playlist
+):
+    pipeline = IngestPipeline.__new__(IngestPipeline)
+    with sync_db.begin() as conn:
+        conn.execute(playlist_songs.update().values(rank=7))
+        conn.execute(
+            playlist_songs.insert().values(
+                id=2,
+                song_id=1,
+                playlist_id=3,
+                youtube_video_id=1,
+                source_type=SourceType.COMPOSITE_VIDEO,
+                youtube_timestamp_seconds=100,
+            )
+        )
+        conn.execute(
+            playlist_songs.insert().values(
+                id=3,
+                song_id=2,
+                playlist_id=1,
+                youtube_video_id=1,
+                source_type=SourceType.COMPOSITE_VIDEO,
+                youtube_timestamp_seconds=200,
+            )
+        )
+        conn.execute(
+            tasks.insert().values(
+                id=1,
+                task_type=TaskType.DEDUPLICATE_SONGS,
+                title="Old composite conflict",
+                related_song_id=1,
+                data={"existing_playlist_id": 1, "new_playlist_id": 3},
+            )
+        )
+        for _ in range(2):
+            pipeline._upsert_playlist_song(
+                song_id=1,
+                playlist_db_id=target_playlist,
+                yt_video_id=2,
+                source=SourceType.INDIVIDUAL_VIDEO,
+                conn=conn,
+            )
+        # Re-importing either composite cannot undo the explicit assignment.
+        for old_playlist in (1, 3):
+            pipeline._upsert_playlist_song(
+                song_id=1,
+                playlist_db_id=old_playlist,
+                yt_video_id=1,
+                source=SourceType.COMPOSITE_VIDEO,
+                youtube_timestamp_seconds=42,
+                conn=conn,
+            )
+    with sync_db.connect() as conn:
+        rows = (
+            conn.execute(sa.select(playlist_songs).order_by(playlist_songs.c.id)).mappings().all()
+        )
+        active = [r for r in rows if r["song_id"] == 1 and r["removed_at"] is None]
+        assert len(active) == 1
+        assert active[0]["playlist_id"] == target_playlist
+        assert active[0]["youtube_video_id"] == 2
+        assert active[0]["youtube_timestamp_seconds"] is None
+        assert active[0]["source_type"] == SourceType.INDIVIDUAL_VIDEO
+        if target_playlist == 1:
+            assert active[0]["rank"] == 7
+        retired = [r for r in rows if r["song_id"] == 1 and r["removed_at"] is not None]
+        assert {r["playlist_id"] for r in retired} == ({3} if target_playlist == 1 else {1, 3})
+        assert all(r["source_type"] == SourceType.COMPOSITE_VIDEO for r in retired)
+        assert all(r["youtube_video_id"] == 1 for r in retired)
+        assert all(r["youtube_timestamp_seconds"] in (42, 100) for r in retired)
+        other_track = next(r for r in rows if r["song_id"] == 2)
+        assert other_track["removed_at"] is None
+        assert other_track["youtube_timestamp_seconds"] == 200
+        task = conn.execute(sa.select(tasks)).mappings().one()
+        assert task["status"] == TaskStatus.RESOLVED
+        assert task["data"]["auto_resolved_by"] == "individual_video_precedence"
+        assert set(task["data"]["retired_playlist_song_ids"]) == {r["id"] for r in retired}
+
+
+@pytest.mark.parametrize("source", [SourceType.INDIVIDUAL_VIDEO, SourceType.COMPOSITE_VIDEO])
+def test_ingest_third_playlist_retains_equal_source_conflict_for_review(sync_db, source):
+    pipeline = IngestPipeline.__new__(IngestPipeline)
+    with sync_db.begin() as conn:
+        conn.execute(playlist_songs.update().values(source_type=source))
+        conn.execute(
+            playlist_songs.insert().values(
+                song_id=1,
+                playlist_id=3,
+                youtube_video_id=1,
+                source_type=source,
+            )
+        )
+        for _ in range(2):
+            pipeline._upsert_playlist_song(
+                song_id=1,
+                playlist_db_id=2,
+                yt_video_id=2,
+                source=source,
+                conn=conn,
+            )
+    with sync_db.connect() as conn:
+        rows = (
+            conn.execute(sa.select(playlist_songs).where(playlist_songs.c.removed_at.is_(None)))
+            .mappings()
+            .all()
+        )
+        assert {r["playlist_id"] for r in rows} == {1, 2, 3}
+        assert len(rows) == 3
+        task = conn.execute(sa.select(tasks)).mappings().one()
+        assert task["status"] == TaskStatus.OPEN
+        assert task["data"]["existing_playlist_id"] == 1
+        assert task["data"]["new_playlist_id"] == 2
+        assert task["data"]["existing_source_type"] == source.value
+        assert task["data"]["new_source_type"] == source.value
+
+
+def test_removed_standalone_does_not_block_composite_ingestion(sync_db):
+    with sync_db.begin() as conn:
+        conn.execute(
+            playlist_songs.update().values(
+                source_type=SourceType.INDIVIDUAL_VIDEO, removed_at=datetime(2020, 1, 2)
+            )
+        )
+        IngestPipeline.__new__(IngestPipeline)._upsert_playlist_song(
+            song_id=1,
+            playlist_db_id=2,
+            yt_video_id=2,
+            source=SourceType.COMPOSITE_VIDEO,
+            youtube_timestamp_seconds=120,
+            conn=conn,
+        )
+    with sync_db.connect() as conn:
+        active = (
+            conn.execute(sa.select(playlist_songs).where(playlist_songs.c.removed_at.is_(None)))
+            .mappings()
+            .one()
+        )
+        assert active["playlist_id"] == 2
+        assert active["source_type"] == SourceType.COMPOSITE_VIDEO
+        assert active["youtube_timestamp_seconds"] == 120
+        assert conn.scalar(sa.select(sa.func.count()).select_from(tasks)) == 0
+
+
+def test_skipped_composite_repairs_legacy_mixed_conflict_without_hiding_standalones(sync_db):
+    with sync_db.begin() as conn:
+        conn.execute(
+            playlist_songs.insert(),
+            [
+                dict(
+                    song_id=1,
+                    playlist_id=pid,
+                    youtube_video_id=2,
+                    source_type=SourceType.INDIVIDUAL_VIDEO,
+                )
+                for pid in (2, 3)
+            ],
+        )
+        conn.execute(
+            tasks.insert().values(
+                task_type=TaskType.DEDUPLICATE_SONGS,
+                title="Mixed conflict",
+                related_song_id=1,
+                data={"existing_playlist_id": 1, "new_playlist_id": 2},
+            )
+        )
+        IngestPipeline.__new__(IngestPipeline)._upsert_playlist_song(
+            song_id=1,
+            playlist_db_id=1,
+            yt_video_id=1,
+            source=SourceType.COMPOSITE_VIDEO,
+            conn=conn,
+        )
+    with sync_db.connect() as conn:
+        active = (
+            conn.execute(sa.select(playlist_songs).where(playlist_songs.c.removed_at.is_(None)))
+            .mappings()
+            .all()
+        )
+        assert {r["playlist_id"] for r in active} == {2, 3}
+        task = conn.execute(sa.select(tasks)).mappings().one()
+        assert task["status"] == TaskStatus.OPEN
+        assert {task["data"]["existing_playlist_id"], task["data"]["new_playlist_id"]} == {2, 3}
+        assert task["data"]["existing_source_type"] == SourceType.INDIVIDUAL_VIDEO.value
+        assert task["data"]["new_source_type"] == SourceType.INDIVIDUAL_VIDEO.value
+
+
+def test_individual_precedence_rolls_back_with_failed_import(sync_db):
+    with pytest.raises(RuntimeError, match="later failure"), sync_db.begin() as conn:
+        IngestPipeline.__new__(IngestPipeline)._upsert_playlist_song(
+            song_id=1,
+            playlist_db_id=2,
+            yt_video_id=2,
+            source=SourceType.INDIVIDUAL_VIDEO,
+            conn=conn,
+        )
+        raise RuntimeError("later failure")
+    with sync_db.connect() as conn:
+        row = conn.execute(sa.select(playlist_songs)).mappings().one()
+        assert row["id"] == 1
+        assert row["source_type"] == SourceType.COMPOSITE_VIDEO
+        assert row["removed_at"] is None
+        assert conn.scalar(sa.select(sa.func.count()).select_from(tasks)) == 0
+
+
+@pytest.mark.parametrize("other_album_track", [False, True])
+@pytest.mark.parametrize("partial_destination", [False, True])
+def test_sync_moving_composite_keeps_standalone_still_in_destination(
+    sync_db, other_album_track, partial_destination
+):
+    with sync_db.begin() as conn:
+        conn.execute(
+            playlist_songs.insert().values(
+                id=2,
+                song_id=1,
+                playlist_id=2,
+                youtube_video_id=2,
+                source_type=SourceType.INDIVIDUAL_VIDEO,
+                rank=5,
+            )
+        )
+        if other_album_track:
+            conn.execute(
+                playlist_songs.insert().values(
+                    id=3,
+                    song_id=2,
+                    playlist_id=1,
+                    youtube_video_id=1,
+                    source_type=SourceType.COMPOSITE_VIDEO,
+                    youtube_timestamp_seconds=100,
+                )
+            )
+    syncer = make_syncer(sync_db, [])
+    source = snapshot(syncer)
+    syncer._yt = SimpleNamespace(
+        list_playlist_items=lambda _pid, limit: iter(
+            [make_item("old")] if partial_destination else [make_item("old"), make_item("new")]
+        )
+    )
+    syncer._limit = 1 if partial_destination else None
+    target = snapshot(syncer, pid=2, name="low")
+    diffs = {1: _compute_diff(source), 2: _compute_diff(target)}
+    report = SyncReport(per_playlist={"high": PerPlaylistOutcome(), "low": PerPlaylistOutcome()})
+    syncer._resolve_cross_playlist_moves({1: source, 2: target}, diffs, report)
+    with sync_db.connect() as conn:
+        rows = (
+            conn.execute(sa.select(playlist_songs).where(playlist_songs.c.removed_at.is_(None)))
+            .mappings()
+            .all()
+        )
+        solo = next(row for row in rows if row["song_id"] == 1)
+        assert solo["id"] == 2
+        assert solo["youtube_video_id"] == 2
+        assert solo["source_type"] == SourceType.INDIVIDUAL_VIDEO
+        assert solo["rank"] == 5
+        assert len(rows) == (2 if other_album_track else 1)
+        if other_album_track:
+            other = next(row for row in rows if row["song_id"] == 2)
+            assert other["playlist_id"] == 2
+            assert other["youtube_timestamp_seconds"] == 100
+    assert not diffs[1].removed_video_ids
+    assert not diffs[2].added_video_ids
+
+
+def test_sync_moving_standalone_supersedes_composite_in_destination(sync_db):
+    with sync_db.begin() as conn:
+        conn.execute(playlist_songs.update().values(playlist_id=2))
+        conn.execute(
+            playlist_songs.insert().values(
+                id=2,
+                song_id=1,
+                playlist_id=1,
+                youtube_video_id=2,
+                source_type=SourceType.INDIVIDUAL_VIDEO,
+            )
+        )
+    syncer = make_syncer(sync_db, [])
+    source = snapshot(syncer)
+    syncer._yt = SimpleNamespace(
+        list_playlist_items=lambda _pid, limit: iter([make_item("old"), make_item("new")])
+    )
+    target = snapshot(syncer, pid=2, name="low")
+    diffs = {1: _compute_diff(source), 2: _compute_diff(target)}
+    report = SyncReport(per_playlist={"high": PerPlaylistOutcome(), "low": PerPlaylistOutcome()})
+    syncer._resolve_cross_playlist_moves({1: source, 2: target}, diffs, report)
+    with sync_db.connect() as conn:
+        row = (
+            conn.execute(sa.select(playlist_songs).where(playlist_songs.c.removed_at.is_(None)))
+            .mappings()
+            .one()
+        )
+        assert row["playlist_id"] == 2
+        assert row["youtube_video_id"] == 2
+        assert row["source_type"] == SourceType.INDIVIDUAL_VIDEO
+        assert row["youtube_timestamp_seconds"] is None
