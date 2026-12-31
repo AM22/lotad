@@ -581,3 +581,45 @@ def test_replace_stub_with_song_redirects_video_level_composite_payload(conn: Co
     assert row["related_song_id"] is None
     assert row["data"]["song_ids"] == [2]
     assert row["status"] == TaskStatus.OPEN
+
+
+@pytest.mark.parametrize("same_playlist", [False, True])
+@pytest.mark.parametrize("standalone_is_stub", [False, True])
+@pytest.mark.parametrize("standalone_rank", [None, 7])
+def test_stub_merge_prefers_standalone_over_composite(
+    conn, same_playlist, standalone_is_stub, standalone_rank
+):
+    conn.execute(
+        playlists.insert(),
+        [
+            dict(id=i, name=f"Playlist {i}", youtube_playlist_id=f"pl{i}", display_order=i)
+            for i in (1, 2)
+        ],
+    )
+    conn.execute(youtube_videos.insert(), [dict(id=i, video_id=f"video{i}") for i in (1, 2)])
+    for song_id in (1, 2):
+        individual = (song_id == 1) == standalone_is_stub
+        conn.execute(
+            playlist_songs.insert().values(
+                id=song_id,
+                song_id=song_id,
+                playlist_id=1 if same_playlist else song_id,
+                youtube_video_id=song_id,
+                rank=standalone_rank if individual else 4,
+                source_type="INDIVIDUAL_VIDEO" if individual else "COMPOSITE_VIDEO",
+                youtube_timestamp_seconds=None if individual else 123,
+            )
+        )
+    replace_stub_with_song(1, 2, conn)
+    rows = conn.execute(sa.select(playlist_songs).order_by(playlist_songs.c.id)).mappings().all()
+    assert len(rows) == 2
+    assert all(row["song_id"] == 2 for row in rows)
+    active = [row for row in rows if row["removed_at"] is None]
+    assert len(active) == 1
+    assert active[0]["source_type"] == "INDIVIDUAL_VIDEO"
+    assert active[0]["youtube_video_id"] == (1 if standalone_is_stub else 2)
+    assert active[0]["youtube_timestamp_seconds"] is None
+    assert active[0]["rank"] == standalone_rank
+    historical = next(row for row in rows if row["removed_at"] is not None)
+    assert historical["source_type"] == "COMPOSITE_VIDEO"
+    assert historical["youtube_timestamp_seconds"] == 123

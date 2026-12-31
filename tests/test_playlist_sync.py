@@ -775,3 +775,95 @@ def test_individual_precedence_rolls_back_with_failed_import(sync_db):
         assert row["source_type"] == SourceType.COMPOSITE_VIDEO
         assert row["removed_at"] is None
         assert conn.scalar(sa.select(sa.func.count()).select_from(tasks)) == 0
+
+
+@pytest.mark.parametrize("other_album_track", [False, True])
+@pytest.mark.parametrize("partial_destination", [False, True])
+def test_sync_moving_composite_keeps_standalone_still_in_destination(
+    sync_db, other_album_track, partial_destination
+):
+    with sync_db.begin() as conn:
+        conn.execute(
+            playlist_songs.insert().values(
+                id=2,
+                song_id=1,
+                playlist_id=2,
+                youtube_video_id=2,
+                source_type=SourceType.INDIVIDUAL_VIDEO,
+                rank=5,
+            )
+        )
+        if other_album_track:
+            conn.execute(
+                playlist_songs.insert().values(
+                    id=3,
+                    song_id=2,
+                    playlist_id=1,
+                    youtube_video_id=1,
+                    source_type=SourceType.COMPOSITE_VIDEO,
+                    youtube_timestamp_seconds=100,
+                )
+            )
+    syncer = make_syncer(sync_db, [])
+    source = snapshot(syncer)
+    syncer._yt = SimpleNamespace(
+        list_playlist_items=lambda _pid, limit: iter(
+            [make_item("old")] if partial_destination else [make_item("old"), make_item("new")]
+        )
+    )
+    syncer._limit = 1 if partial_destination else None
+    target = snapshot(syncer, pid=2, name="low")
+    diffs = {1: _compute_diff(source), 2: _compute_diff(target)}
+    report = SyncReport(per_playlist={"high": PerPlaylistOutcome(), "low": PerPlaylistOutcome()})
+    syncer._resolve_cross_playlist_moves({1: source, 2: target}, diffs, report)
+    with sync_db.connect() as conn:
+        rows = (
+            conn.execute(sa.select(playlist_songs).where(playlist_songs.c.removed_at.is_(None)))
+            .mappings()
+            .all()
+        )
+        solo = next(row for row in rows if row["song_id"] == 1)
+        assert solo["id"] == 2
+        assert solo["youtube_video_id"] == 2
+        assert solo["source_type"] == SourceType.INDIVIDUAL_VIDEO
+        assert solo["rank"] == 5
+        assert len(rows) == (2 if other_album_track else 1)
+        if other_album_track:
+            other = next(row for row in rows if row["song_id"] == 2)
+            assert other["playlist_id"] == 2
+            assert other["youtube_timestamp_seconds"] == 100
+    assert not diffs[1].removed_video_ids
+    assert not diffs[2].added_video_ids
+
+
+def test_sync_moving_standalone_supersedes_composite_in_destination(sync_db):
+    with sync_db.begin() as conn:
+        conn.execute(playlist_songs.update().values(playlist_id=2))
+        conn.execute(
+            playlist_songs.insert().values(
+                id=2,
+                song_id=1,
+                playlist_id=1,
+                youtube_video_id=2,
+                source_type=SourceType.INDIVIDUAL_VIDEO,
+            )
+        )
+    syncer = make_syncer(sync_db, [])
+    source = snapshot(syncer)
+    syncer._yt = SimpleNamespace(
+        list_playlist_items=lambda _pid, limit: iter([make_item("old"), make_item("new")])
+    )
+    target = snapshot(syncer, pid=2, name="low")
+    diffs = {1: _compute_diff(source), 2: _compute_diff(target)}
+    report = SyncReport(per_playlist={"high": PerPlaylistOutcome(), "low": PerPlaylistOutcome()})
+    syncer._resolve_cross_playlist_moves({1: source, 2: target}, diffs, report)
+    with sync_db.connect() as conn:
+        row = (
+            conn.execute(sa.select(playlist_songs).where(playlist_songs.c.removed_at.is_(None)))
+            .mappings()
+            .one()
+        )
+        assert row["playlist_id"] == 2
+        assert row["youtube_video_id"] == 2
+        assert row["source_type"] == SourceType.INDIVIDUAL_VIDEO
+        assert row["youtube_timestamp_seconds"] is None

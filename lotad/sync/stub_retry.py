@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from lotad.db.models import (
     SongType,
+    SourceType,
     TaskStatus,
     TaskType,
     album_tracks,
@@ -29,6 +30,7 @@ from lotad.db.models import (
     youtube_videos,
 )
 from lotad.ingestion.http_client import CircuitBreakerOpen
+from lotad.ingestion.playlist_assignments import retire_composite_playlist_links
 from lotad.ingestion.touhoudb_client import TouhouDBClient
 from lotad.sync.touhoudb_ingest import apply_touhoudb_detail, make_task_creator
 
@@ -142,6 +144,7 @@ def replace_stub_with_song(stub_song_id: int, target_song_id: int, conn: Connect
             )
         _redirect_tasks(stub_song_id, target_song_id, conn)
         _redirect_playlist_entries(stub_song_id, target_song_id, conn)
+        retire_composite_playlist_links(conn, target_song_id)
         for table in (album_tracks, physical_tracks):
             conn.execute(
                 table.update().where(table.c.song_id == stub_song_id).values(song_id=target_song_id)
@@ -232,10 +235,29 @@ def _redirect_playlist_entries(stub_song_id: int, target_song_id: int, conn: Con
         if row["removed_at"] is None:
             if target is None:
                 target_by_playlist[row["playlist_id"]] = row
+            elif (
+                row["source_type"] == SourceType.INDIVIDUAL_VIDEO
+                and target["source_type"] == SourceType.COMPOSITE_VIDEO
+            ):
+                # Preserve the standalone rating when its song ID becomes canonical.
+                removed = datetime.now(UTC)
+                while (target["playlist_id"], removed) in historical_keys:
+                    removed += timedelta(microseconds=1)
+                conn.execute(
+                    playlist_songs.update()
+                    .where(playlist_songs.c.id == target["id"])
+                    .values(removed_at=removed)
+                )
+                historical_keys.add((target["playlist_id"], removed))
+                target_by_playlist[row["playlist_id"]] = row
             else:
                 # Keep the duplicate upload in history, retaining a local rank if none is set.
                 values["removed_at"] = datetime.now(UTC)
-                if target["rank"] is None and row["rank"] is not None:
+                if (
+                    target["rank"] is None
+                    and row["rank"] is not None
+                    and target["source_type"] == row["source_type"]
+                ):
                     conn.execute(
                         playlist_songs.update()
                         .where(playlist_songs.c.id == target["id"])
