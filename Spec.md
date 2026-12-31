@@ -660,7 +660,7 @@ Each bullet below corresponds to roughly one implementable unit of work (think: 
 - [x] Upsert `youtube_videos` row on every call regardless of match status
 - [x] On TouhouDB match: call `map_song_detail_to_db`; create `playlist_songs` row; create `album_tracks` row if album video; handle album video: call `map_album_detail_to_db`, create per-song `album_tracks` rows with timestamps
 - [x] Deduplication check: before inserting `playlist_songs`, check if `song_id` already exists in any playlist; if so, create `DEDUPLICATE_SONGS` task and continue (do not skip the write — create the row with `source_type` flagged, let task resolution handle cleanup)
-- [x] Source-flag conflict resolution: if existing row has `source_type = COMPOSITE_VIDEO` and new is `INDIVIDUAL_VIDEO`, overwrite silently (individual video is a more specific match); reverse case surfaces task
+- [x] Source-flag conflict resolution: an active `INDIVIDUAL_VIDEO` assignment takes precedence over `COMPOSITE_VIDEO` assignments for the same song, regardless of playlist tier or ingestion order. Composite imports defer to standalone uploads; standalone imports retire inherited composite assignments. Conflicts between two standalone uploads or two composite uploads still surface for review.
 
 **CLI**
 - [x] Implement `lotad ingest playlist <youtube-playlist-id>` — invokes pipeline for all videos in playlist; `--resume` flag; `--limit N` for testing

@@ -43,11 +43,13 @@ from lotad.db.models import (
     TaskType,
     playlist_songs,
     playlists,
+    songs,
     tasks,
     youtube_videos,
 )
 from lotad.db.session import get_engine
 from lotad.ingestion.http_client import CircuitBreakerOpen
+from lotad.ingestion.playlist_assignments import retire_composite_playlist_links
 from lotad.ingestion.touhoudb_client import TouhouDBClient
 from lotad.ingestion.youtube_client import PlaylistItem, YouTubeClient
 from lotad.sync.touhoudb_ingest import apply_touhoudb_detail
@@ -475,6 +477,28 @@ class IngestPipeline:
         conn: Connection,
         youtube_timestamp_seconds: int | None = None,
     ) -> None:
+        # Serialize assignments of the same song, including its first playlist link.
+        conn.execute(sa.select(songs.c.id).where(songs.c.id == song_id).with_for_update()).one()
+        if source == SourceType.COMPOSITE_VIDEO:
+            individual = conn.execute(
+                sa.select(playlist_songs.c.id)
+                .where(
+                    playlist_songs.c.song_id == song_id,
+                    playlist_songs.c.source_type == SourceType.INDIVIDUAL_VIDEO,
+                    playlist_songs.c.removed_at.is_(None),
+                )
+                .limit(1)
+            ).first()
+            if individual is not None:
+                retire_composite_playlist_links(conn, song_id)
+                logger.info(
+                    "Keeping standalone playlist assignment for song %d; "
+                    "skipping composite assignment to playlist %d",
+                    song_id,
+                    playlist_db_id,
+                )
+                return
+
         # Check for existing active entry (removed_at IS NULL)
         existing = conn.execute(
             sa.select(playlist_songs.c.id, playlist_songs.c.youtube_video_id).where(
@@ -487,8 +511,7 @@ class IngestPipeline:
         ).one_or_none()
 
         if existing:
-            # Deduplication: song already in this playlist — update source if
-            # INDIVIDUAL_VIDEO is more specific than COMPOSITE_VIDEO.
+            # The earlier check prevents a composite from replacing a standalone upload.
             conn.execute(
                 playlist_songs.update()
                 .where(playlist_songs.c.id == existing.id)
@@ -498,24 +521,29 @@ class IngestPipeline:
                     youtube_timestamp_seconds=youtube_timestamp_seconds,
                 )
             )
+            retire_composite_playlist_links(conn, song_id)
             self._resolve_replaced_video_tasks(
                 conn, song_id, playlist_db_id, existing.youtube_video_id, yt_video_id
             )
             return
 
-        # Check if song is in any other playlist (cross-playlist deduplication)
+        # Mixed-source conflicts are automatic; equal-source conflicts still need review.
         other = conn.execute(
             sa.select(
                 playlist_songs.c.id,
                 playlist_songs.c.playlist_id,
                 playlist_songs.c.source_type,
-            ).where(
+            )
+            .where(
                 sa.and_(
                     playlist_songs.c.song_id == song_id,
                     playlist_songs.c.playlist_id != playlist_db_id,
+                    playlist_songs.c.source_type == source,
                     playlist_songs.c.removed_at.is_(None),
                 )
             )
+            .order_by(playlist_songs.c.id)
+            .limit(1)  # Several other playlists are valid; one supplies the review context.
         ).one_or_none()
 
         if other:
@@ -544,6 +572,7 @@ class IngestPipeline:
             )
             .on_conflict_do_nothing()
         )
+        retire_composite_playlist_links(conn, song_id)
 
     def _resolve_replaced_video_tasks(
         self,
