@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from lotad.config import Settings
 from lotad.ingestion.touhoudb_client import (
     OriginalChainError,
     TouhouDBClient,
@@ -34,6 +35,43 @@ def _credit(artist_id, roles="Default", artist_type="Producer"):
 
 def _official_song(song_id, parent):
     return _song(song_id, parent).model_copy(update={"artists": [_credit(1)]})
+
+
+@pytest.mark.parametrize("entity,match_mode", [("songs", "Auto"), ("albums", "Words")])
+@pytest.mark.parametrize("artist_id", [None, 5054])
+async def test_catalog_search_serializes_supported_filters_and_accurate_preference(
+    entity, match_mode, artist_id
+):
+    """Check the HTTP contract: the API silently ignores the old singular key."""
+    settings = Settings(
+        _env_file=None, database_url="sqlite://", youtube_api_key="test", touhoudb_max_retries=1
+    )
+    client = TouhouDBClient(settings)
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        params = request.url.params
+        assert request.url.path == f"/api/{entity}"
+        assert params["query"] == "CHERRY"
+        assert params["nameMatchMode"] == match_mode
+        assert params["preferAccurateMatches"] == "true"
+        assert params["maxResults"] == "3"
+        assert "artistId" not in params
+        assert params.get_list("artistId[]") == ([] if artist_id is None else [str(artist_id)])
+        if entity == "songs" and artist_id is not None:
+            assert params["artistParticipationStatus"] == "Everything"
+        return httpx.Response(200, json={"items": [{"id": 152287, "name": "CHERRY"}]})
+
+    async with httpx.AsyncClient(
+        base_url="https://touhoudb.com/api", transport=httpx.MockTransport(respond)
+    ) as http:
+        client._http = http
+        result = await getattr(client, f"search_{entity}")(
+            "CHERRY", artist_id=artist_id, max_results=3
+        )
+    assert [item.id for item in result] == [152287]
+    assert len(requests) == 1
 
 
 @pytest.mark.asyncio

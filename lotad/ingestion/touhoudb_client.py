@@ -566,36 +566,29 @@ class TouhouDBClient:
         """
         Text search for songs by title.
 
-        Uses ``GET /api/songs`` with ``nameMatchMode=Words`` so individual
-        words in *query* are matched independently (not as a phrase).  Returns
-        full ``SongDetail`` objects with Artists, Albums, Tags, and PVs.
+        Uses ``GET /api/songs`` with ``nameMatchMode=Auto`` and
+        ``preferAccurateMatches=true`` to prioritize exact titles on unfiltered
+        searches. The server skips that preference when an artist filter is set.
+        Returns ``SongDetail`` objects with artists, albums and aliases.
 
         Pass *artist_id* to filter by a specific TouhouDB artist (uses the
-        ``artistId`` + ``artistParticipationStatus=Everything`` params).
+        ``artistId[]`` + ``artistParticipationStatus=Everything`` params).
         Note: ``artistName`` text filter is NOT supported by TouhouDB (returns 400).
         """
-        # No "sort" param: TouhouDB defaults to relevance ordering, which is fast.
-        # sort=FavoritedTimes requires an aggregation JOIN against the favorites table
-        # and reliably causes ReadTimeout on unfiltered searches (see PR #40).
-        # Our scoring re-orders candidates by our own score anyway, so server sort
-        # order is irrelevant.
-        #
-        # nameMatchMode=Auto: mirrors what TouhouDB's own search UI uses.  Auto
-        # cascades: Exact → StartsWith → Words, stopping as soon as results are
-        # found.  For common exact/prefix matches this avoids the expensive
-        # full-word-index scan that Words always performs regardless of result count.
-        # _SEARCH_FIELDS omits Tags and PVs — not needed for scoring and add
-        # significant payload for popular songs (many PV entries per arrangement).
+        # Auto alone can fill the bounded result page with broad matches; request
+        # accurate matches explicitly. Avoid expensive popularity sorting (PR #40).
         params: dict[str, Any] = {
             "query": query,
             "nameMatchMode": "Auto",
+            "preferAccurateMatches": "true",
             "fields": _SEARCH_FIELDS,
             "lang": "Default",
             "maxResults": max_results,
             "getTotalCount": "false",
         }
         if artist_id is not None:
-            params["artistId"] = artist_id
+            # The API binds the array name; a bare artistId is silently ignored.
+            params["artistId[]"] = artist_id
             params["artistParticipationStatus"] = "Everything"
 
         data = await self._get("/songs", **params)
@@ -612,23 +605,26 @@ class TouhouDBClient:
         """
         Text search for albums by title.
 
-        Uses ``GET /api/albums`` with ``nameMatchMode=Words``.  Returns full
-        ``AlbumDetail`` objects including Tracks so the caller can iterate
-        track TouhouDB IDs for composite ingestion.
+        Uses ``GET /api/albums`` with ``nameMatchMode=Words`` and
+        ``preferAccurateMatches=true`` to prioritize prefix matches on unfiltered
+        searches. The server skips that preference when an artist filter is set.
+        Returns ``AlbumDetail`` objects including tracks for inspecting song IDs.
 
-        Pass *artist_id* to filter by a specific TouhouDB artist.
+        Pass *artist_id* to filter by a specific TouhouDB artist using ``artistId[]``.
         Note: ``artistName`` text filter is NOT supported by TouhouDB (returns 400).
         """
         params: dict[str, Any] = {
             "query": query,
+            # Preserve substring matching for short titles; Auto would use prefixes.
             "nameMatchMode": "Words",
+            "preferAccurateMatches": "true",
             "fields": _ALBUM_FIELDS,
             "lang": "Default",
             "maxResults": max_results,
             "getTotalCount": "false",
         }
         if artist_id is not None:
-            params["artistId"] = artist_id
+            params["artistId[]"] = artist_id
 
         data = await self._get("/albums", **params)
         page = AlbumDetailList.model_validate(data)
