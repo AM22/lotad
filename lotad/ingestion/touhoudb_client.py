@@ -567,8 +567,9 @@ class TouhouDBClient:
         Text search for songs by title.
 
         Uses ``GET /api/songs`` with ``nameMatchMode=Auto`` and
-        ``preferAccurateMatches=true`` to prioritize exact titles before broader
-        matches. Returns ``SongDetail`` objects with artists, albums and aliases.
+        ``preferAccurateMatches=true`` to prioritize exact titles on unfiltered
+        searches. The server skips that preference when an artist filter is set.
+        Returns ``SongDetail`` objects with artists, albums and aliases.
 
         Pass *artist_id* to filter by a specific TouhouDB artist (uses the
         ``artistId[]`` + ``artistParticipationStatus=Everything`` params).
@@ -604,16 +605,18 @@ class TouhouDBClient:
         """
         Text search for albums by title.
 
-        Uses ``GET /api/albums`` with ``nameMatchMode=Auto`` and
-        ``preferAccurateMatches=true``. Returns ``AlbumDetail`` objects including
-        tracks so the caller can inspect the release's song IDs.
+        Uses ``GET /api/albums`` with ``nameMatchMode=Words`` and
+        ``preferAccurateMatches=true`` to prioritize prefix matches on unfiltered
+        searches. The server skips that preference when an artist filter is set.
+        Returns ``AlbumDetail`` objects including tracks for inspecting song IDs.
 
         Pass *artist_id* to filter by a specific TouhouDB artist using ``artistId[]``.
         Note: ``artistName`` text filter is NOT supported by TouhouDB (returns 400).
         """
         params: dict[str, Any] = {
             "query": query,
-            "nameMatchMode": "Auto",
+            # Preserve substring matching for short titles; Auto would use prefixes.
+            "nameMatchMode": "Words",
             "preferAccurateMatches": "true",
             "fields": _ALBUM_FIELDS,
             "lang": "Default",

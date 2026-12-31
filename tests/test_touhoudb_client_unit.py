@@ -37,9 +37,11 @@ def _official_song(song_id, parent):
     return _song(song_id, parent).model_copy(update={"artists": [_credit(1)]})
 
 
-@pytest.mark.parametrize("entity", ["songs", "albums"])
+@pytest.mark.parametrize("entity,match_mode", [("songs", "Auto"), ("albums", "Words")])
 @pytest.mark.parametrize("artist_id", [None, 5054])
-async def test_catalog_search_serializes_supported_filters_and_exact_preference(entity, artist_id):
+async def test_catalog_search_serializes_supported_filters_and_accurate_preference(
+    entity, match_mode, artist_id
+):
     """Check the HTTP contract: the API silently ignores the old singular key."""
     settings = Settings(
         _env_file=None, database_url="sqlite://", youtube_api_key="test", touhoudb_max_retries=1
@@ -52,7 +54,7 @@ async def test_catalog_search_serializes_supported_filters_and_exact_preference(
         params = request.url.params
         assert request.url.path == f"/api/{entity}"
         assert params["query"] == "CHERRY"
-        assert params["nameMatchMode"] == "Auto"
+        assert params["nameMatchMode"] == match_mode
         assert params["preferAccurateMatches"] == "true"
         assert params["maxResults"] == "3"
         assert "artistId" not in params
