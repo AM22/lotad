@@ -72,6 +72,13 @@ _ARTIST_FIELDS = "AdditionalNames"
 # Matches any touhoudb.com/S/<id> URL (http or https, with or without trailing slash)
 _TOUHOUDB_SONG_RE = re.compile(r"touhoudb\.com/S/(\d+)", re.IGNORECASE)
 
+# A later derivative can link back to this song, creating a false source cycle.
+_DOWNSTREAM_LINK_PREFIX_RE = re.compile(
+    r"\b(?:would go on to be used in|was later sampled in|was later arranged into)"
+    r"[ \t]+(?:\[[^\]\r\n]*\]\()?(?:https?://)?(?:www\.)?\Z",
+    re.IGNORECASE,
+)
+
 # テーマ・オブ・イースタンストーリー — many distinct ZUN-composed themes point to this
 # as their originalVersionId, so the chain resolution treats their direct parent as a
 # co-original rather than collapsing everything to this one leaf.
@@ -122,7 +129,10 @@ def _extract_additional_original_ids(detail: SongDetail) -> set[int]:
     ids: set[int] = set()
 
     if detail.notes:
-        ids.update(int(m.group(1)) for m in _TOUHOUDB_SONG_RE.finditer(detail.notes.all_text()))
+        notes = detail.notes.all_text()
+        for match in _TOUHOUDB_SONG_RE.finditer(notes):
+            if not _DOWNSTREAM_LINK_PREFIX_RE.search(notes, 0, match.start()):
+                ids.add(int(match.group(1)))
 
     # Unofficial references often use only the song title, with no "Original" label.
     for link in detail.webLinks:
