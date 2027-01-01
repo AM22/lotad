@@ -1,0 +1,36 @@
+Recording-boundary guidance (also applies when assessing extraction):
+Count distinct recordings within this upload, not the number of original themes.
+A continuous medley or mashup is single_song. "All-song medley", chapter markers,
+theme changes, long duration, or a recording split across part 1/part 2 uploads do
+not by themselves establish composite_tracks. Missing source-theme names does not
+prevent identifying a continuous medley as one recording.
+
+composite_tracks requires evidence of separate recordings assembled together;
+a compilation of separately recorded medleys can qualify. tracks lists those
+recordings; for one continuous medley, use tracks=[]. Independently populate
+original_song_names with source themes supported for this upload, including those
+named in timestamped sections. Keep known themes even when other labels are
+uncertain; generic transitions and invented section names are not source themes.
+Changing video_type or clearing tracks does not justify clearing supported
+original_song_names. Feedback should repair omitted themes when corrections are
+available. Assess one catalog candidate per recording, not per source theme;
+justify type corrections with evidence of recording boundaries.
+
+For multiple recordings, distinguish a complete release from a custom collection.
+An upload presented as one whole album or EP is full_album, even with separate
+timestamped tracks, different arrangers, or no literal "full album" label.
+When supplied catalog evidence establishes the same release and its complete
+ordered tracklist, prefer full_album over composite_tracks; correct a mistaken
+composite classification when corrections are available. Do not require separate
+song candidates to choose a supported album candidate. If the upload contains
+only a subset, mixes releases, or rearranges the release's track sequence, use
+composite_tracks. Never expand a subset to include absent album tracks. If release
+coverage is uncertain, retain that uncertainty for review rather than assuming
+completeness or inventing missing tracks. A title or credit discrepancy affects
+match confidence; it does not by itself establish a custom composite.
+
+Keep upload-part/version qualifiers and assess coverage separately. A part of one
+continuous recording is not multiple recordings, but single_song does not make a
+partial upload interchangeable with the complete catalog recording. Unsupported
+identity, coverage or version remains a reason for review; do not change the
+recording type merely to explain a duration difference or missing candidates.
