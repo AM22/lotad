@@ -6,10 +6,11 @@ import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 from rich.console import Console
 
-from lotad.db.models import TaskType
+from lotad.db.models import SourceType, TaskType
 
 console = Console()
 logger = logging.getLogger(__name__)
@@ -76,6 +77,18 @@ def _get_data(task_row: Any) -> dict[str, Any]:
         except (ValueError, TypeError):
             return {}
     return raw or {}
+
+
+def _duplicate_playlist_line(label: str, playlist_id: int | None, upload: Any) -> str:
+    prefix = f"  Playlist {label} (id={playlist_id})  video: "
+    if not upload or not upload["video_id"]:
+        return f"{prefix}unavailable"
+
+    url = f"https://youtu.be/{quote(upload['video_id'], safe='')}"
+    if seconds := upload["youtube_timestamp_seconds"]:
+        url += f"?t={seconds}"
+    suffix = " (multi-song)" if upload["source_type"] == SourceType.COMPOSITE_VIDEO else ""
+    return f"{prefix}[link={url}]{url}[/link]{suffix}"
 
 
 def _llm_status_cell(row: Any) -> str:
