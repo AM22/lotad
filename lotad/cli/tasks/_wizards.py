@@ -81,8 +81,8 @@ async def _resolve_ingest_failed(task_id: int, ctx: dict[str, Any]) -> None:
                 console.print("[bold]Selected songs (recording order):[/bold]")
                 for index, (song_id, name) in enumerate(selected, 1):
                     url = f"https://touhoudb.com/S/{int(song_id)}"
-                    label = f" — {escape(name)}" if name else ""
-                    console.print(f"  {index}. [link={url}]#{song_id}[/link]{label}  {url}")
+                    label = f"{escape(name)}  " if name else ""
+                    console.print(f"  {index}. {label}[link={url}]{url}[/link]")
             console.print()
             console.print("[1] Accept LLM match → ingest via pipeline")
             console.print("[2] Enter a different TouhouDB song ID")

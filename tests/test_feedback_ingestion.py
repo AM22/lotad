@@ -412,9 +412,13 @@ async def test_composite_keeps_selected_order_and_timestamps_for_wizard(
     def choose(*args, **kwargs):
         # The selected catalog entries must be visible before accepting the match.
         shown = output.getvalue()
-        assert "#11 — First  https://touhoudb.com/S/11" in shown
-        assert "#22 — Second  https://touhoudb.com/S/22" in shown
-        assert shown.index("#11") < shown.index("#22") < shown.index("[1] Accept")
+        assert "1. First  https://touhoudb.com/S/11" in shown
+        assert "2. Second  https://touhoudb.com/S/22" in shown
+        assert (
+            shown.index("https://touhoudb.com/S/11")
+            < shown.index("https://touhoudb.com/S/22")
+            < shown.index("[1] Accept")
+        )
         return "1"
 
     monkeypatch.setattr(_wizards, "_do_ingest_composite", ingest)
