@@ -6,11 +6,15 @@ not by themselves establish composite_tracks. Missing source-theme names does no
 prevent identifying a continuous medley as one recording.
 
 composite_tracks requires evidence of separate recordings assembled together;
-a compilation of separately recorded medleys can qualify. The tracks field lists
-those recordings, not a medley's source themes or transition sections. For one
-continuous medley, an empty tracks list is normal: assess the medley recording,
-not one catalog candidate per source theme. When proposing a type correction,
-cite evidence of recording boundaries rather than merely counting themes.
+a compilation of separately recorded medleys can qualify. tracks lists those
+recordings; for one continuous medley, use tracks=[]. Independently populate
+original_song_names with source themes supported for this upload, including those
+named in timestamped sections. Keep known themes even when other labels are
+uncertain; generic transitions and invented section names are not source themes.
+Changing video_type or clearing tracks does not justify clearing supported
+original_song_names. Feedback should repair omitted themes when corrections are
+available. Assess one catalog candidate per recording, not per source theme;
+justify type corrections with evidence of recording boundaries.
 
 For multiple recordings, distinguish a complete release from a custom collection.
 An upload presented as one whole album or EP is full_album, even with separate
