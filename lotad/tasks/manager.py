@@ -58,12 +58,31 @@ def get_task(conn: Connection, task_id: int) -> Any | None:
     return row
 
 
+def _playlist_videos(conn: Connection, song_id: int) -> dict[int, Any]:
+    rows = (
+        conn.execute(
+            sa.select(
+                playlist_songs.c.playlist_id,
+                playlist_songs.c.source_type,
+                playlist_songs.c.youtube_timestamp_seconds,
+                youtube_videos.c.video_id,
+            )
+            .outerjoin(youtube_videos, playlist_songs.c.youtube_video_id == youtube_videos.c.id)
+            .where(playlist_songs.c.song_id == song_id, playlist_songs.c.removed_at.is_(None))
+        )
+        .mappings()
+        .all()
+    )
+    return {row["playlist_id"]: row for row in rows}
+
+
 def get_task_with_context(conn: Connection, task_id: int) -> dict[str, Any] | None:
     """
     Return a dict with keys:
       'task'        — task row mapping
       'song'        — songs row mapping (or None)
       'video'       — youtube_videos row mapping (or None)
+      'playlist_videos' — active uploads by playlist ID for duplicate reviews
       'song_artists' — list of song_artists + artists row mappings
     """
     task_row = get_task(conn, task_id)
@@ -106,7 +125,16 @@ def get_task_with_context(conn: Connection, task_id: int) -> dict[str, Any] | No
             .all()
         )
 
+    playlist_videos = {}
+    if task_row["task_type"] == TaskType.DEDUPLICATE_SONGS:
+        data = task_row["data"]
+        payload_song_id = data.get("song_id") if isinstance(data, dict) else None
+        song_id = payload_song_id or task_row["related_song_id"]
+        if song_id is not None:
+            playlist_videos = _playlist_videos(conn, song_id)
+
     return {
+        "playlist_videos": playlist_videos,
         "task": task_row,
         "song": song_row,
         "video": video_row,
