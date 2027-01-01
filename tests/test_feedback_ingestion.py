@@ -382,6 +382,10 @@ async def test_album_ids_and_missing_catalog_tracks_stay_manual(settings, tdb, r
 async def test_composite_keeps_selected_order_and_timestamps_for_wizard(
     settings, tdb, respx_mock, monkeypatch
 ):
+    from io import StringIO
+
+    from rich.console import Console
+
     tdb.search_songs.side_effect = [
         [SongDetail(id=11, name="First")],
         [SongDetail(id=22, name="Second")],
@@ -402,8 +406,23 @@ async def test_composite_keeps_selected_order_and_timestamps_for_wizard(
     assert not _can_auto_ingest(result)
     assert [r.best_match.touhoudb_id for r in result.track_results] == [11, 22]
     ingest = AsyncMock()
+    output = StringIO()
+    monkeypatch.setattr(_wizards, "console", Console(file=output, width=120))
+
+    def choose(*args, **kwargs):
+        # The selected catalog entries must be visible before accepting the match.
+        shown = output.getvalue()
+        assert "1. First  https://touhoudb.com/S/11" in shown
+        assert "2. Second  https://touhoudb.com/S/22" in shown
+        assert (
+            shown.index("https://touhoudb.com/S/11")
+            < shown.index("https://touhoudb.com/S/22")
+            < shown.index("[1] Accept")
+        )
+        return "1"
+
     monkeypatch.setattr(_wizards, "_do_ingest_composite", ingest)
-    monkeypatch.setattr(_wizards.click, "prompt", lambda *a, **kw: "1")
+    monkeypatch.setattr(_wizards.click, "prompt", choose)
     monkeypatch.setattr(
         _wizards, "_prompt_timestamp_mode", lambda count, hint_timestamps: hint_timestamps
     )

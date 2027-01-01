@@ -73,6 +73,22 @@ async def _resolve_ingest_failed(task_id: int, ctx: dict[str, Any]) -> None:
                     f"LLM matched {len(llm_match['track_results'])} recordings; "
                     "review before ingesting."
                 )
+            if llm_match.get("video_type") == VideoType.FULL_ALBUM:
+                selected = [
+                    (song_id, None) for song_id in llm_match.get("album_track_touhoudb_ids", [])
+                ]
+            else:
+                selected = [
+                    (track["best_match"]["touhoudb_id"], track["best_match"].get("name"))
+                    for track in llm_match.get("track_results", [])
+                    if track.get("best_match")
+                ]
+            if selected:
+                console.print("[bold]Selected songs (recording order):[/bold]")
+                for index, (song_id, name) in enumerate(selected, 1):
+                    url = f"https://touhoudb.com/S/{int(song_id)}"
+                    label = f"{escape(name)}  " if name else ""
+                    console.print(f"  {index}. {label}[link={url}]{url}[/link]")
             console.print()
             console.print("[1] Accept LLM match → ingest via pipeline")
             console.print("[2] Enter a different TouhouDB song ID")
