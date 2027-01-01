@@ -7,7 +7,11 @@ import unicodedata
 
 MAX_TITLE_QUERIES = 3
 _PARENTHESES = re.compile(r"\([^)]*\)")
-_FEATURE = re.compile(r"(?:\s+|\s*[\[(])(?:feat\.?|ft\.?|featuring)\s+.*$", re.IGNORECASE)
+# A dot also separates the credit: "feat.ytr" need not have a following space.
+_FEATURE = re.compile(r"(?:\s+|\s*[\[(])(?:feat|ft|featuring)(?:\.\s*|\s+).+$", re.IGNORECASE)
+# Compact only kana/kanji gaps; Latin words and version numbers keep their boundaries.
+_JAPANESE_LETTER = r"\u3041-\u3096\u30a1-\u30fa\u30fc-\u30ff\u3400-\u4dbf\u4e00-\u9fff々"
+_JAPANESE_GAP = re.compile(rf"(?<=[{_JAPANESE_LETTER}]) +(?=[{_JAPANESE_LETTER}])")
 _VERSION_LABEL = re.compile(r"\b(?:remix|mix|ver(?:sion)?|edit|remaster(?:ed)?)\b\.?", re.I)
 
 
@@ -35,11 +39,16 @@ def search_name(name: str) -> str:
 
 
 def title_search_names(name: str) -> list[str]:
-    """Try the full title, then focused and core fallbacks; at most three queries.
+    """Try full-title spellings before focused/core fallbacks; at most three queries.
 
-    Keep the full version first. A fallback may retrieve other versions, which still
-    need feedback validation against the unchanged source metadata.
+    A fallback may retrieve other versions, which still need feedback validation
+    against the unchanged source metadata.
     """
+    return _title_variants(name)[:MAX_TITLE_QUERIES]
+
+
+def _title_variants(name: str) -> list[str]:
+    """Keep full-title spelling variants ahead of fallbacks that remove version labels."""
     normalized = unicodedata.normalize("NFKC", name)
     focused = _FEATURE.sub("", normalized)
 
@@ -57,19 +66,23 @@ def title_search_names(name: str) -> list[str]:
     core = re.sub(r"\([^)]*\)|\[[^]]*\]", " ", _FEATURE.sub("", normalized))
     # A release's paired wave-dash subtitle is often spelled differently by uploaders.
     core = re.sub(r"[~〜][^~〜]+[~〜]\s*$", "", core)
-    queries = [search_name(value) for value in (normalized, focused, core)]
-    # Cap search variants here; ranking album-track candidates has separate fetch limits.
-    return list(dict.fromkeys(query for query in queries if query))[:MAX_TITLE_QUERIES]
+    queries: list[str] = []
+    for value in (normalized, focused, core):
+        query = search_name(value)
+        # Japanese interpuncts/spaces may be absent in another spelling of the same title.
+        queries.extend((query, _JAPANESE_GAP.sub("", query)))
+    return list(dict.fromkeys(query for query in queries if query))
 
 
 def title_match_rank(title: str, names: list[str]) -> int | None:
     """Rank title/alias overlap for retrieval only; lower is more specific."""
-    queries = [query.casefold() for query in title_search_names(title)]
+    # Local comparisons can use every spelling; only outgoing queries have the three-query cap.
+    queries = [query.casefold() for query in _title_variants(title)]
     # Compare variant pairs and return one best rank, not a list of search results.
     ranks = [
         left + right
         for name in names
-        for right, variant in enumerate(title_search_names(name))
+        for right, variant in enumerate(_title_variants(name))
         for left, query in enumerate(queries)
         if query == variant.casefold()
     ]
