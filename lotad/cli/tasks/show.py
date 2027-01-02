@@ -19,6 +19,7 @@ from lotad.cli.tasks._shared import (
     _get_data,
     console,
 )
+from lotad.cli.tasks._stub_report import stub_link_lines
 from lotad.db.models import TaskStatus, TaskType
 from lotad.db.session import get_engine
 from lotad.tasks import manager
@@ -116,6 +117,13 @@ def _render_ingest_failed_section(
     if data.get("extracted_timestamps"):
         lines.append(f"  timestamps    : {len(data['extracted_timestamps'])} from description")
     lines.append("")
+
+    if data.get("stub_ingestion"):
+        from rich.markup import escape
+
+        lines.append("[bold underline]Stub links at approval[/bold underline]")
+        lines.extend(escape(line) for line in stub_link_lines(data["stub_ingestion"]))
+        lines.append("")
 
     llm_match = data.get("llm_match")
     llm_cls = data.get("llm_classification")
