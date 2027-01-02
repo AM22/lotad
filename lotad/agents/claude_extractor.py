@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import anthropic
 
+from lotad.agents.publication_date import PUBLICATION_GUIDANCE, publication_date
 from lotad.agents.shared_extraction import (
     BaseExtractor,
     CandidateMatch,
@@ -511,6 +513,7 @@ class ClaudeExtractor(BaseExtractor):
         channel_name: str | None = None,
         is_album_hint: bool = False,
         youtube_video_id: str | None = None,
+        published_at: datetime | None = None,
     ) -> VideoClassification:
         """
         Call Claude to classify the video and extract structured search terms.
@@ -541,6 +544,13 @@ class ClaudeExtractor(BaseExtractor):
             f"\nDescription:\n{description}"
         )
 
+        system_prompt = _SYSTEM_PROMPT
+        if published_at is not None:
+            user_message = (
+                f"published_date: {publication_date(published_at)} (UTC)\n" + user_message
+            )
+            system_prompt += "\n\n" + PUBLICATION_GUIDANCE
+
         # First pass — offer request_more_context only when description is genuinely sparse.
         # If the description already has structured fields or substantial content, force
         # classify_video directly (tool_choice="tool") to avoid unnecessary comment fetches.
@@ -556,7 +566,7 @@ class ClaudeExtractor(BaseExtractor):
         response = await self._client.messages.create(
             model=self._settings.anthropic_model,
             max_tokens=2048,
-            system=_SYSTEM_PROMPT,
+            system=system_prompt,
             tools=first_tools,
             tool_choice=first_choice,
             messages=messages,
@@ -626,7 +636,7 @@ class ClaudeExtractor(BaseExtractor):
             response = await self._client.messages.create(
                 model=self._settings.anthropic_model,
                 max_tokens=2048,
-                system=_SYSTEM_PROMPT,
+                system=system_prompt,
                 tools=[_TOOL_DEF],
                 tool_choice={"type": "tool", "name": "classify_video"},
                 messages=messages,
@@ -668,6 +678,7 @@ class ClaudeExtractor(BaseExtractor):
         is_album_hint: bool = False,
         conn: Connection | None = None,
         youtube_video_id: str | None = None,
+        published_at: datetime | None = None,
     ) -> MatchResult:
         """
         Full matching pipeline:
@@ -684,6 +695,7 @@ class ClaudeExtractor(BaseExtractor):
             channel_name=channel_name,
             is_album_hint=is_album_hint,
             youtube_video_id=youtube_video_id,
+            published_at=published_at,
         )
 
         # --- Artist ID resolution ------------------------------------------------

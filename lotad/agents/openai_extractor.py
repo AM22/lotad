@@ -8,6 +8,7 @@ import logging
 import re
 import time
 from collections.abc import Sequence
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import httpx
@@ -26,6 +27,7 @@ from lotad.agents.openai_feedback_repairs import (
     apply_corrections,
     correction_prompt,
 )
+from lotad.agents.publication_date import PUBLICATION_GUIDANCE, PublishedVideo, publication_date
 from lotad.agents.shared_contracts import (
     Candidate,
     Decision,
@@ -542,6 +544,7 @@ class OpenAIExtractor(BaseExtractor):
         is_album_hint: bool = False,
         conn: Connection | None = None,
         youtube_video_id: str | None = None,
+        published_at: datetime | None = None,
     ) -> MatchResult:
         if not self._settings.openai_api_key:
             raise ValueError("OPENAI_API_KEY is required for openai_feedback ingestion")
@@ -553,6 +556,10 @@ class OpenAIExtractor(BaseExtractor):
             channel_name=channel_name,
             is_album_hint=is_album_hint,
         )
+        if published_at is not None:
+            video = PublishedVideo(
+                **video.model_dump(), published_date=publication_date(published_at)
+            )
         extraction_prompt = (
             self._settings.ingestion_extraction_prompt_path.read_text(encoding="utf-8")
             if self._settings.ingestion_extraction_prompt_path
@@ -563,6 +570,9 @@ class OpenAIExtractor(BaseExtractor):
             if self._settings.ingestion_feedback_prompt_path
             else prompt_text("feedback")
         )
+        if published_at is not None:
+            extraction_prompt += "\n\n" + PUBLICATION_GUIDANCE
+            feedback_prompt += "\n\n" + PUBLICATION_GUIDANCE
         async with httpx.AsyncClient(timeout=120) as client:
             extracted, extraction_stages, comment_context = await self._extract(
                 client, extraction_prompt, video
@@ -701,6 +711,31 @@ class OpenAIExtractor(BaseExtractor):
             for key, detail in details.items()
             if isinstance(detail, AlbumDetail)
         }
+        if isinstance(video, PublishedVideo):
+            # Dates are evidence for feedback repair, not a rewrite of extraction or catalog data.
+            evidence["catalog_release_dates"] = {
+                key: (
+                    {
+                        "publish_date": detail.publishDate,
+                        "albums": [
+                            {
+                                "id": album.id,
+                                "title": album.name,
+                                "release_date": album.releaseDate.model_dump(),
+                            }
+                            for album in detail.albums
+                            if album.releaseDate
+                        ],
+                    }
+                    if isinstance(detail, SongDetail)
+                    else {
+                        "release_date": detail.releaseDate.model_dump()
+                        if detail.releaseDate
+                        else None
+                    }
+                )
+                for key, detail in details.items()
+            }
         return json.dumps(evidence, ensure_ascii=False)
 
     @staticmethod

@@ -565,6 +565,7 @@ async def test_enrich_saves_all_feedback_outcomes_without_pipeline_writes(
     settings, tdb, respx_mock, monkeypatch, action
 ):
     import importlib
+    from datetime import UTC, datetime
 
     cli = importlib.import_module("lotad.cli.tasks.enrich")
     extracted = extraction(video_type="preview") if action == "exclude" else extraction()
@@ -594,10 +595,12 @@ async def test_enrich_saves_all_feedback_outcomes_without_pipeline_writes(
     engine = MagicMock()
     connection = engine.connect.return_value.__enter__.return_value
     connection.execute.return_value.scalar_one_or_none.return_value = None
+    connection.execute.return_value.mappings.return_value.all.return_value = []
     connection.execute.return_value.mappings.return_value.one_or_none.return_value = {
         "video_id": "abcdefghijk",
         "title": "Video",
         "description": "Description",
+        "published_at": datetime(2019, 12, 11, tzinfo=UTC),
     }
     merge = MagicMock()
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
@@ -625,6 +628,8 @@ async def test_enrich_saves_all_feedback_outcomes_without_pipeline_writes(
         pipeline.assert_not_called()
         return
     await _run_enrich(task_id=1, enrich_all=False, dry_run=False, limit=1)
+    sent = json.loads(respx_mock.calls[0].request.content)
+    assert json.loads(sent["input"][1]["content"])["published_date"] == "2019-12-11"
     saved = merge.call_args.args[2]
     assert saved["llm_match"]["decision"]["action"] == action
     assert saved["llm_match"]["llm_metadata"]["model"] == "gpt-6-luna"
@@ -1206,6 +1211,129 @@ async def test_effective_prompts_match_stage_capabilities(
     _render_ingest_failed_section(lines, _enrichment_data(result), None, {}, 1)
     expected_lookup = "offered, not requested" if lookup else "disabled"
     assert f"Artist lookup: {expected_lookup}" in "\n".join(lines)
+
+
+async def test_publication_date_reaches_both_stages_and_prefills_manual_stub(
+    settings, tdb, respx_mock
+):
+    from datetime import datetime
+
+    from lotad.agents.publication_date import PUBLICATION_GUIDANCE
+
+    route = responses(
+        respx_mock,
+        extraction(
+            release_date="2019-12-10",
+            extraction_notes="Inferred from creator upload publication date",
+        ),
+        Decision(action="stub", reason="Creator upload"),
+    )
+    result = await OpenAIExtractor(settings, tdb).find_match(
+        title="New recording",
+        description="My arrangement of Source theme",
+        duration_seconds=301,
+        channel_name="Creator",
+        published_at=datetime.fromisoformat("2019-12-11T01:52:31+09:00"),
+    )
+    first, second = [json.loads(call.request.content) for call in route.calls]
+    assert json.loads(first["input"][1]["content"])["published_date"] == "2019-12-10"
+    assert json.loads(second["input"][1]["content"])["video"]["published_date"] == "2019-12-10"
+    assert PUBLICATION_GUIDANCE in first["input"][0]["content"]
+    assert PUBLICATION_GUIDANCE in second["input"][0]["content"]
+    data = _enrichment_data(result)
+    assert data["llm_classification"]["release_date"] == "2019-12-10"
+    assert "Inferred" in data["llm_classification"]["extraction_notes"]
+    assert not _can_auto_ingest(result)
+    lines = []
+    _render_ingest_failed_section(lines, data, None, {}, 1)
+    assert "Release date: 2019-12-10" in "\n".join(lines)
+
+
+async def test_catalog_date_can_correct_upload_date_before_final_decision(
+    settings, tdb, respx_mock
+):
+    from datetime import UTC, datetime
+
+    tdb.search_songs.return_value = [
+        SongDetail(id=10, name="Recording", publishDate="2017-05-07T00:00:00")
+    ]
+    repair = corrected_decision("release_date", "2017-05-07")
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extraction(release_date="2019-12-11"))),
+            httpx.Response(200, json=completion(repair)),
+            httpx.Response(
+                200, json=completion(Decision(action="review", reason="Earlier catalog release"))
+            ),
+        ]
+    )
+    result = await OpenAIExtractor(settings, tdb).find_match(
+        title="Recording",
+        description="Creator upload",
+        duration_seconds=301,
+        published_at=datetime(2019, 12, 11, tzinfo=UTC),
+    )
+    assert result.classification.release_date == "2017-05-07"
+    for call in route.calls[1:]:
+        evidence = json.loads(json.loads(call.request.content)["input"][1]["content"])
+        assert evidence["video"]["published_date"] == "2019-12-11"
+        assert evidence["catalog_release_dates"]["song:10"]["publish_date"] == "2017-05-07T00:00:00"
+    assert result.llm_metadata["metadata_repair"]["retrieval_repeated"] is False
+
+
+async def test_resolver_shows_publication_date_without_proposing_a_release_date(monkeypatch):
+    from datetime import UTC, datetime
+    from io import StringIO
+
+    from rich.console import Console
+
+    output = StringIO()
+    monkeypatch.setattr(_wizards, "console", Console(file=output, width=120))
+
+    def quit_after_preview(*args, **kwargs):
+        assert "Video published: 2019-12-11 (UTC)" in output.getvalue()
+        return "q"
+
+    monkeypatch.setattr(_wizards.click, "prompt", quit_after_preview)
+    extracted = extraction(release_date=None)
+    await _wizards._resolve_ingest_failed(
+        1,
+        {
+            "task": {"data": {"llm_classification": extracted.model_dump(mode="json")}},
+            "video": {"title": "Recording", "published_at": datetime(2019, 12, 11, tzinfo=UTC)},
+        },
+    )
+    assert "Release date" not in output.getvalue()
+
+
+async def test_legacy_backend_receives_publication_date(settings, tdb):
+    from datetime import UTC, datetime
+
+    from lotad.agents.publication_date import PUBLICATION_GUIDANCE
+
+    settings.anthropic_api_key = "test-key"
+    create = AsyncMock(
+        return_value=SimpleNamespace(
+            content=[
+                SimpleNamespace(
+                    type="tool_use",
+                    name="classify_video",
+                    input=extraction(release_date="2019-12-11").model_dump(mode="json"),
+                )
+            ]
+        )
+    )
+    extractor = ClaudeExtractor(settings, tdb)
+    extractor._client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    result = await extractor.classify_video(
+        title="Creator upload",
+        description="My arrangement of Source theme",
+        duration_seconds=301,
+        published_at=datetime(2019, 12, 11, tzinfo=UTC),
+    )
+    assert result.release_date == "2019-12-11"
+    assert "published_date: 2019-12-11 (UTC)" in create.call_args.kwargs["messages"][0]["content"]
+    assert PUBLICATION_GUIDANCE in create.call_args.kwargs["system"]
 
 
 @pytest.mark.parametrize("missing_sources", [False, True])

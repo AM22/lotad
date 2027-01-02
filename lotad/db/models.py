@@ -327,6 +327,7 @@ youtube_videos = sa.Table(
     sa.Column("channel_name", sa.Text, nullable=True),
     sa.Column("description", sa.Text, nullable=True),
     sa.Column("duration_seconds", sa.Integer, nullable=True),
+    sa.Column("published_at", sa.DateTime(timezone=True), nullable=True),
     sa.Column("is_available", sa.Boolean, nullable=False, server_default="true"),
     # last_checked_at: updated every sync run (availability poll)
     sa.Column("last_checked_at", sa.DateTime(timezone=True), nullable=True),

@@ -133,3 +133,44 @@ async def test_id_does_not_reenrich_resolved_tasks(monkeypatch):
     await cli._run_enrich(task_id=1, enrich_all=False, reenrich=True, dry_run=False, limit=50)
     no_api.assert_not_called()
     engine.begin.assert_not_called()
+
+
+async def test_backfill_only_selected_missing_dates_preserves_existing_metadata():
+    from types import SimpleNamespace
+
+    from lotad.db.models import youtube_videos
+
+    engine = sa.create_engine("sqlite://")
+    youtube_videos.create(engine)
+    known = datetime(2020, 1, 1, tzinfo=UTC)
+    published = datetime(2019, 12, 11, tzinfo=UTC)
+    with engine.begin() as conn:
+        conn.execute(
+            youtube_videos.insert(),
+            [
+                {
+                    "id": i,
+                    "video_id": f"v{i}",
+                    "title": "Stored title",
+                    "published_at": known if i == 2 else None,
+                }
+                for i in range(1, 5)
+            ],
+        )
+    lookup = MagicMock(return_value={"v1": published})
+    youtube = SimpleNamespace(get_video_publication_dates=lookup)
+    await cli._fill_publication_dates(engine, youtube, [1, 2, 3])
+    lookup.assert_called_once_with(["v1", "v3"])
+    with engine.connect() as conn:
+        rows = (
+            conn.execute(sa.select(youtube_videos).order_by(youtube_videos.c.id)).mappings().all()
+        )
+    assert rows[0]["published_at"] == published.replace(tzinfo=None)
+    assert rows[1]["published_at"] == known.replace(tzinfo=None)
+    assert rows[2]["published_at"] is None  # unavailable video stays unknown
+    assert rows[3]["published_at"] is None  # unselected video is not backfilled
+    assert all(row["title"] == "Stored title" for row in rows)
+    lookup.reset_mock()
+    await cli._fill_publication_dates(engine, youtube, [1, 2])
+    lookup.assert_not_called()
+    engine.dispose()
