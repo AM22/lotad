@@ -470,14 +470,11 @@ def _resolve_deduplicate_songs(task_id: int, ctx: dict[str, Any]) -> None:
         console.print("[dim]Quit.[/dim]")
         return
 
-    if click.confirm("Proceed?", default=True):
-        with get_engine().begin() as conn:
-            manager.resolve_deduplicate_songs(
-                conn, task_id, remove_playlist_id=remove_id, song_id=song_id
-            )
-        console.print(
-            f"[green]Removed from playlist {remove_id}. Task #{task_id} resolved.[/green]"
+    with get_engine().begin() as conn:
+        manager.resolve_deduplicate_songs(
+            conn, task_id, remove_playlist_id=remove_id, song_id=song_id
         )
+    console.print(f"[green]Removed from playlist {remove_id}. Task #{task_id} resolved.[/green]")
 
 
 def _resolve_missing_lyricist(task_id: int, ctx: dict[str, Any]) -> None:
