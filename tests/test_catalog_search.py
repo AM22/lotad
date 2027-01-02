@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from lotad.agents.catalog_search import circle_search_name, title_search_names
+from lotad.agents.catalog_search import circle_search_name, title_match_rank, title_search_names
 from lotad.agents.openai_extractor import OpenAIExtractor
 from lotad.agents.shared_contracts import Decision, Extraction, validate_selection
 from lotad.config import Settings
@@ -18,6 +18,13 @@ from lotad.ingestion.touhoudb_models import AlbumDetail, SongDetail
     [
         ("BURNIN’ BLOOD", ["BURNIN BLOOD"]),
         ("唐傘神霊怪談物語 feat. ｙｔｒ", ["唐傘神霊怪談物語 feat ytr", "唐傘神霊怪談物語"]),
+        ("華人小娘 feat.ytr", ["華人小娘 feat ytr", "華人小娘"]),
+        ("Song ft.Singer", ["Song ft Singer", "Song"]),
+        ("Song featuring Singer", ["Song featuring Singer", "Song"]),
+        ("Song (FEAT.Singer)", ["Song FEAT Singer", "Song"]),
+        ("Song featureless", ["Song featureless"]),
+        ("Song ftIsland", ["Song ftIsland"]),
+        ("Song feat.", ["Song feat"]),
         ("StibNight ft. 花隈千冬", ["StibNight ft 花隈千冬", "StibNight"]),
         ("Song (feat. Singer)", ["Song feat Singer", "Song"]),
         ("回転(FN2 Remix ver)", ["回転 FN2 Remix ver", "回転 FN2", "回転"]),
@@ -30,6 +37,19 @@ from lotad.ingestion.touhoudb_models import AlbumDetail, SongDetail
         (
             "TOHO EUROBEAT EX2 ～GOD SONGS GOD SINGS～",
             ["TOHO EUROBEAT EX2 GOD SONGS GOD SINGS", "TOHO EUROBEAT EX2"],
+        ),
+        ("ハートフェルト・ユニバース", ["ハートフェルト ユニバース", "ハートフェルトユニバース"]),
+        ("ハートフェルト ユニバース", ["ハートフェルト ユニバース", "ハートフェルトユニバース"]),
+        ("ﾊｰﾄﾌｪﾙﾄ･ﾕﾆﾊﾞｰｽ", ["ハートフェルト ユニバース", "ハートフェルトユニバース"]),
+        ("Black Out", ["Black Out"]),
+        ("曲名 Version 2", ["曲名 Version 2"]),
+        (
+            "ハートフェルト・ユニバース (FN2 Remix)",
+            [
+                "ハートフェルト ユニバース FN2 Remix",
+                "ハートフェルトユニバース FN2 Remix",
+                "ハートフェルト ユニバース FN2",
+            ],
         ),
         ("H E A D L E S S", ["HEADLESS"]),
         ("The (Other) Song", ["The Other Song", "The Song"]),
@@ -78,7 +98,7 @@ def extracted(**changes):
 async def test_fallback_runs_after_irrelevant_results_and_preserves_metadata(
     extractor, tdb, entity
 ):
-    title = "Title feat. Singer"
+    title = "Title feat.Singer"
     model = SongDetail if entity == "song" else AlbumDetail
     search = tdb.search_songs if entity == "song" else tdb.search_albums
     search.side_effect = [[model(id=1, name="Other remix")], [model(id=2, name="Title")]]
@@ -266,3 +286,53 @@ async def test_album_detail_failure_is_not_silently_a_catalog_miss(extractor, td
     else:
         with pytest.raises(httpx.ReadTimeout if failure == "timeout" else httpx.HTTPStatusError):
             await call
+
+
+@pytest.mark.parametrize(
+    "title,catalog_title",
+    [
+        ("華人小娘 feat.ytr", "華人小娘"),
+        ("ハートフェルトユニバース", "ハートフェルト・ユニバース"),
+        ("ハートフェルト・ユニバース", "ハートフェルトユニバース"),
+    ],
+)
+async def test_audit_title_gaps_retrieve_album_track_without_rewriting_metadata(
+    extractor, tdb, title, catalog_title
+):
+    source = extracted(song_title=title, album_title="Release")
+    before = source.model_dump()
+    tdb.search_albums.return_value = [
+        AlbumDetail(id=10, name="Release", tracks=[{"song": {"id": 1, "name": catalog_title}}])
+    ]
+    tdb.get_song.return_value = SongDetail(id=1, name=catalog_title, lengthSeconds=240)
+    candidates, _, trace = await extractor._candidates(source, None)
+    tdb.get_song.assert_awaited_once_with(1)
+    assert next(c for c in candidates if c.entity_type == "song").name == catalog_title
+    validate_selection(
+        candidates, source, Decision(action="match", matches=["song:1"], reason="Recording")
+    )
+    assert trace[-1]["source"] == "album_track" and trace[-1]["status"] == "found"
+    assert source.model_dump() == before
+
+
+async def test_compact_spelling_can_find_direct_song_candidate(extractor, tdb):
+    tdb.search_songs.side_effect = [[], [SongDetail(id=1, name="ハートフェルトユニバース")]]
+    candidates, _, _ = await extractor._candidates(
+        extracted(song_title="ハートフェルト・ユニバース"), None
+    )
+    assert [c.id for c in candidates] == [1]
+    assert [call.args[0] for call in tdb.search_songs.await_args_list] == [
+        "ハートフェルト ユニバース",
+        "ハートフェルトユニバース",
+    ]
+
+
+def test_local_title_ranking_preserves_specificity_and_latin_word_boundaries():
+    title = "ハートフェルト・ユニバース (FN2 Remix)"
+    assert len(title_search_names(title)) == 3
+    # Even when the query budget is exhausted, local album comparison sees the core spelling.
+    full_rank = title_match_rank(title, ["ハートフェルトユニバース (FN2 Remix)"])
+    core_rank = title_match_rank(title, ["ハートフェルトユニバース"])
+    assert full_rank is not None and core_rank is not None and full_rank < core_rank
+    assert title_match_rank("Black Out", ["Blackout"]) is None
+    assert title_match_rank("曲名 Version 2", ["曲名 Version2"]) is None
