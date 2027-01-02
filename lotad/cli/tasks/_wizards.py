@@ -21,7 +21,13 @@ from lotad.cli.tasks._actions import (
     _prompt_timestamp_mode,
     _prompt_video_type_override,
 )
-from lotad.cli.tasks._shared import _CONFIDENCE_COLOR, _fmt_duration, _get_data, console
+from lotad.cli.tasks._shared import (
+    _CONFIDENCE_COLOR,
+    _duplicate_playlist_line,
+    _fmt_duration,
+    _get_data,
+    console,
+)
 from lotad.db.models import playlist_songs as ps_table
 from lotad.db.session import get_engine
 from lotad.sync.playlist_sync import dismiss_dropped_video, resolve_dropped_video_to_unsaved
@@ -70,6 +76,22 @@ async def _resolve_ingest_failed(task_id: int, ctx: dict[str, Any]) -> None:
                     f"LLM matched {len(llm_match['track_results'])} recordings; "
                     "review before ingesting."
                 )
+            if llm_match.get("video_type") == VideoType.FULL_ALBUM:
+                selected = [
+                    (song_id, None) for song_id in llm_match.get("album_track_touhoudb_ids", [])
+                ]
+            else:
+                selected = [
+                    (track["best_match"]["touhoudb_id"], track["best_match"].get("name"))
+                    for track in llm_match.get("track_results", [])
+                    if track.get("best_match")
+                ]
+            if selected:
+                console.print("[bold]Selected songs (recording order):[/bold]")
+                for index, (song_id, name) in enumerate(selected, 1):
+                    url = f"https://touhoudb.com/S/{int(song_id)}"
+                    label = f"{escape(name)}  " if name else ""
+                    console.print(f"  {index}. {label}[link={url}]{url}[/link]")
             console.print()
             console.print("[1] Accept LLM match → ingest via pipeline")
             console.print("[2] Enter a different TouhouDB song ID")
@@ -403,15 +425,18 @@ def _resolve_deduplicate_songs(task_id: int, ctx: dict[str, Any]) -> None:
 
     song_title = song["title"] if song else "?"
     ex_pl = data.get("existing_playlist_id")
-    ex_src = data.get("existing_source_type", "?")
     new_pl = data.get("new_playlist_id")
-    new_src = data.get("new_source_type", "?")
+    uploads = ctx["playlist_videos"]
+    existing = uploads.get(ex_pl)
+    new = uploads.get(new_pl)
+    ex_src = existing["source_type"] if existing else data.get("existing_source_type")
+    new_src = new["source_type"] if new else data.get("new_source_type")
     song_id = data.get("song_id") or task.get("related_song_id")
 
     console.print(f"\n[bold]Resolving DEDUPLICATE_SONGS #{task_id}[/bold]")
     console.print(f"Song: {song_title!r}")
-    console.print(f"  Playlist A (id={ex_pl})  source: {ex_src}")
-    console.print(f"  Playlist B (id={new_pl})  source: {new_src}")
+    console.print(_duplicate_playlist_line("A", ex_pl, existing))
+    console.print(_duplicate_playlist_line("B", new_pl, new))
     console.print()
 
     if ex_src == "INDIVIDUAL_VIDEO" and new_src == "COMPOSITE_VIDEO":

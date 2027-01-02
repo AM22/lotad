@@ -8,7 +8,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import sqlalchemy as sa
+from click.testing import CliRunner
 
+from lotad.cli.tasks import resolve, show
 from lotad.db.models import (
     SourceType,
     TaskStatus,
@@ -894,3 +896,46 @@ def test_publication_date_survives_sync_and_manual_ingest_without_api_date(sync_
             )
         ).scalar_one()
         assert inserted == stored
+
+
+@pytest.mark.parametrize(
+    "video_id,expected",
+    [(1, "https://youtu.be/old"), (2, "https://youtu.be/new"), (None, "unavailable")],
+)
+def test_duplicate_playlist_links(
+    sync_db: sa.Engine, monkeypatch: pytest.MonkeyPatch, video_id: int | None, expected: str
+) -> None:
+    with sync_db.begin() as conn:
+        conn.execute(
+            playlist_songs.insert().values(
+                song_id=1,
+                playlist_id=2,
+                youtube_video_id=video_id,
+                source_type=SourceType.INDIVIDUAL_VIDEO,
+            )
+        )
+        conn.execute(
+            playlist_songs.insert().values(
+                song_id=1,
+                playlist_id=2,
+                youtube_video_id=1,
+                source_type=SourceType.INDIVIDUAL_VIDEO,
+                removed_at=datetime(2020, 1, 1),
+            )
+        )
+        conn.execute(
+            tasks.insert().values(
+                id=1,
+                task_type=TaskType.DEDUPLICATE_SONGS,
+                title="Duplicate",
+                data={"song_id": 1, "existing_playlist_id": 2, "new_playlist_id": 1},
+            )
+        )
+    monkeypatch.setattr(show, "get_engine", lambda: sync_db)
+    monkeypatch.setattr(resolve, "get_engine", lambda: sync_db)
+    for command in (show.tasks_show, resolve.tasks_resolve):
+        result = CliRunner().invoke(command, ["1"], input="Q\n")
+        assert result.exit_code == 0, result.exception
+        assert f"Playlist A (id=2)  video: {expected}" in result.output
+        assert "Playlist B (id=1)  video: https://youtu.be/old?t=42 (multi-song)" in result.output
+        assert "source: ?" not in result.output

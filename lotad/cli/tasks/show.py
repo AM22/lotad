@@ -14,6 +14,7 @@ from lotad.cli.tasks._shared import (
     _CONFIDENCE_COLOR,
     _STATUS_COLOR,
     _age,
+    _duplicate_playlist_line,
     _fmt_duration,
     _get_data,
     console,
@@ -84,7 +85,7 @@ def tasks_show(task_id: int) -> None:
     elif tt == TaskType.SUSPICIOUS_METADATA:
         _render_suspicious_metadata_section(lines, data)
     elif tt == TaskType.DEDUPLICATE_SONGS:
-        _render_deduplicate_songs_section(lines, data)
+        _render_deduplicate_songs_section(lines, data, ctx["playlist_videos"])
     elif tt == TaskType.DROPPED_VIDEO:
         _render_dropped_video_section(lines, data)
     elif tt == TaskType.FILL_MISSING_INFO:
@@ -261,12 +262,14 @@ def _render_suspicious_metadata_section(lines: list[str], data: dict[str, Any]) 
     lines.append("")
 
 
-def _render_deduplicate_songs_section(lines: list[str], data: dict[str, Any]) -> None:
+def _render_deduplicate_songs_section(
+    lines: list[str], data: dict[str, Any], uploads: dict[int, Any]
+) -> None:
     lines.append("[bold underline]Duplicate Playlists[/bold underline]")
-    ex_src = data.get("existing_source_type", "?")
-    new_src = data.get("new_source_type", "?")
-    lines.append(f"  Playlist A (id={data.get('existing_playlist_id')})  source: {ex_src}")
-    lines.append(f"  Playlist B (id={data.get('new_playlist_id')})  source: {new_src}")
+    for label, key in (("A", "existing_playlist_id"), ("B", "new_playlist_id")):
+        playlist_id = data.get(key)
+        upload = uploads.get(playlist_id) if playlist_id is not None else None
+        lines.append(_duplicate_playlist_line(label, playlist_id, upload))
     lines.append("")
 
 

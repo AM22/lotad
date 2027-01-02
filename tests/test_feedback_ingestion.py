@@ -382,6 +382,10 @@ async def test_album_ids_and_missing_catalog_tracks_stay_manual(settings, tdb, r
 async def test_composite_keeps_selected_order_and_timestamps_for_wizard(
     settings, tdb, respx_mock, monkeypatch
 ):
+    from io import StringIO
+
+    from rich.console import Console
+
     tdb.search_songs.side_effect = [
         [SongDetail(id=11, name="First")],
         [SongDetail(id=22, name="Second")],
@@ -402,8 +406,23 @@ async def test_composite_keeps_selected_order_and_timestamps_for_wizard(
     assert not _can_auto_ingest(result)
     assert [r.best_match.touhoudb_id for r in result.track_results] == [11, 22]
     ingest = AsyncMock()
+    output = StringIO()
+    monkeypatch.setattr(_wizards, "console", Console(file=output, width=120))
+
+    def choose(*args, **kwargs):
+        # The selected catalog entries must be visible before accepting the match.
+        shown = output.getvalue()
+        assert "1. First  https://touhoudb.com/S/11" in shown
+        assert "2. Second  https://touhoudb.com/S/22" in shown
+        assert (
+            shown.index("https://touhoudb.com/S/11")
+            < shown.index("https://touhoudb.com/S/22")
+            < shown.index("[1] Accept")
+        )
+        return "1"
+
     monkeypatch.setattr(_wizards, "_do_ingest_composite", ingest)
-    monkeypatch.setattr(_wizards.click, "prompt", lambda *a, **kw: "1")
+    monkeypatch.setattr(_wizards.click, "prompt", choose)
     monkeypatch.setattr(
         _wizards, "_prompt_timestamp_mode", lambda count, hint_timestamps: hint_timestamps
     )
@@ -1116,6 +1135,8 @@ async def test_unchanged_correction_does_not_add_a_model_call(settings, tdb, res
 async def test_effective_prompts_match_stage_capabilities(
     settings, tdb, respx_mock, repairs, lookup
 ):
+    from importlib.resources import files
+
     from lotad.agents.shared_prompts import prompt_text
     from lotad.agents.touhoudb_artist_context import ARTIST_LOOKUP_GUIDANCE
 
@@ -1145,6 +1166,13 @@ async def test_effective_prompts_match_stage_capabilities(
     route = respx_mock.post(OPENAI_URL).mock(side_effect=responses)
     result = await find(OpenAIExtractor(settings, tdb))
     requests = [json.loads(call.request.content) for call in route.calls]
+    boundary_guidance = (
+        files("lotad.agents")
+        .joinpath("prompts", "recording_boundaries.txt")
+        .read_text(encoding="utf-8")
+    )
+    # Both the correction-capable call and the final decision need the medley rule.
+    assert all(boundary_guidance in request["input"][0]["content"] for request in requests)
     first, feedback = requests[:2]
     first_prompt = " ".join(first["input"][0]["content"].split())
     feedback_prompt = " ".join(feedback["input"][0]["content"].split())
@@ -1306,3 +1334,70 @@ async def test_legacy_backend_receives_publication_date(settings, tdb):
     assert result.release_date == "2019-12-11"
     assert "published_date: 2019-12-11 (UTC)" in create.call_args.kwargs["messages"][0]["content"]
     assert PUBLICATION_GUIDANCE in create.call_args.kwargs["system"]
+
+
+@pytest.mark.parametrize("missing_sources", [False, True])
+async def test_medley_recording_correction_preserves_or_repairs_source_themes(
+    settings, tdb, respx_mock, missing_sources
+):
+    themes = ["幻視の夜 ～ Ghostly Eyes", "蠢々秋月 ～ Mooned Insect"]
+    extracted = extraction(
+        video_type="composite_tracks",
+        song_title="Night medley",
+        circle_name=None,
+        arranger_names=["Creator"],
+        original_song_names=[] if missing_sources else themes,
+        tracks=[{"title": theme} for theme in themes] + [{"title": "Transition"}],
+    )
+    corrections = [
+        {"field": "video_type", "value": "single_song", "evidence": "One continuous medley"},
+        {
+            "field": "tracks",
+            "value": [],
+            "evidence": "Timestamps mark themes/sections, not recordings",
+        },
+    ]
+    if missing_sources:
+        corrections.append(
+            {
+                "field": "original_song_names",
+                "value": themes,
+                "evidence": "Two source themes are credited; Transition is a section label",
+            }
+        )
+    route = respx_mock.post(OPENAI_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=completion(extracted)),
+            httpx.Response(
+                200,
+                json=completion(
+                    FeedbackDecision(
+                        action="review",
+                        reason="Correct recording boundaries",
+                        corrections=corrections,
+                    )
+                ),
+            ),
+            httpx.Response(
+                200, json=completion(Decision(action="stub", reason="Supported creator medley"))
+            ),
+        ]
+    )
+    result = await OpenAIExtractor(settings, tdb).find_match(
+        title="Night medley",
+        duration_seconds=420,
+        channel_name="Creator",
+        description=(
+            "My continuous medley. Arranged by Creator. Source themes:\n"
+            "00:00 幻視の夜 ～ Ghostly Eyes\n02:00 蠢々秋月 ～ Mooned Insect\n"
+            "04:00 Transition (section label)"
+        ),
+    )
+    assert result.video_type == VideoType.SINGLE_SONG
+    assert result.classification.tracks == []
+    assert result.classification.original_song_names == themes
+    assert result.decision.action == "stub" and not _can_auto_ingest(result)
+    assert _enrichment_data(result)["llm_classification"]["original_song_names"] == themes
+    evidence = json.loads(json.loads(route.calls[-1].request.content)["input"][1]["content"])
+    assert evidence["extraction"]["tracks"] == []
+    assert evidence["extraction"]["original_song_names"] == themes
