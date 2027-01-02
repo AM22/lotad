@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
 from typing import Any
 
 import click
@@ -10,6 +11,7 @@ import sqlalchemy as sa
 
 from lotad.agents.shared_extraction import VideoClassification, VideoType
 from lotad.cli.tasks._shared import console
+from lotad.cli.tasks._stub_report import stub_link_lines
 from lotad.config import get_settings
 from lotad.db.models import playlist_songs as ps_table
 from lotad.db.models import songs as songs_table
@@ -17,6 +19,7 @@ from lotad.db.models import youtube_videos as yt_table
 from lotad.db.session import get_engine
 from lotad.ingestion.mappers import (
     AmbiguousStubMetadataError,
+    StubLinkResult,
     ingest_song_from_llm_classification,
 )
 from lotad.ingestion.pipeline import IngestPipeline
@@ -352,6 +355,7 @@ async def _do_ingest_stub(
         return
 
     engine = get_engine()
+    link_results: list[StubLinkResult] = []
     try:
         with engine.begin() as conn:
             yt_db_id = conn.execute(
@@ -368,11 +372,19 @@ async def _do_ingest_stub(
                 yt_db_id,
                 conn,
                 duration_seconds=video_row.get("duration_seconds"),
+                link_results=link_results,
             )
+            report = {
+                "classification": classification.model_dump(mode="json"),
+                "links": [asdict(result) for result in link_results],
+            }
+            # Preserve the edited/approved fields separately from the raw LLM extraction.
+            manager.merge_task_data(conn, task_id, {"stub_ingestion": report})
             manager.resolve_ingest_failed(conn, task_id, song_id=song_id)
     except AmbiguousStubMetadataError as exc:
         raise click.ClickException(
             f"{exc} No stub was inserted; task #{task_id} remains open."
         ) from exc
 
+    console.print("\n".join(stub_link_lines(report)), markup=False)
     console.print(f"[green]✓ Inserted stub song (id={song_id}). Task #{task_id} resolved.[/green]")

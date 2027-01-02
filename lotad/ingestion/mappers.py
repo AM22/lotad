@@ -24,8 +24,9 @@ import logging
 import re
 import unicodedata
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 import sqlalchemy as sa
 from sqlalchemy import Connection
@@ -937,6 +938,26 @@ class AmbiguousStubMetadataError(ValueError):
     """A supplied stub credit needs a more specific catalog identity."""
 
 
+@dataclass(frozen=True)
+class StubLinkResult:
+    """One supplied credit's result, reported only after the transaction commits."""
+
+    entity_type: Literal["original", "artist", "album"]
+    name: str
+    status: Literal["linked", "created", "not_found"]
+    entity_id: int | None = None
+    matched_name: str | None = None
+    role: str | None = None
+
+
+def _normalize_original_name(name: str) -> str:
+    """Fold typography, preserving words and punctuation that distinguish themes."""
+    normalized = unicodedata.normalize("NFKC", name).casefold().replace("〜", "~")
+    normalized = " ".join(normalized.split())
+    # Japanese titles vary in spacing around their subtitle separator.
+    return re.sub(r"\s*~\s*", "~", normalized)
+
+
 def _stub_original_ids(names: list[str], conn: Connection) -> dict[str, int]:
     if not names:
         return {}
@@ -967,11 +988,22 @@ def _stub_original_ids(names: list[str], conn: Connection) -> dict[str, int]:
         if not query:
             continue
         exact = [row for row, aliases in candidates if query in aliases]
-        matches = exact or [
+        normalized = _normalize_original_name(name)
+        normalized_exact = [
             row
             for row, aliases in candidates
-            if any(query in alias or alias in query for alias in aliases)
+            if normalized in [_normalize_original_name(alias) for alias in aliases]
         ]
+        # A full normalized title outranks a shorter subtitle such as "Border of Life".
+        matches = (
+            exact
+            or normalized_exact
+            or [
+                row
+                for row, aliases in candidates
+                if any(query in alias or alias in query for alias in aliases)
+            ]
+        )
         if len(matches) > 1:
             choices = ", ".join(f"#{row['id']} {row['name']}" for row in matches[:5])
             raise AmbiguousStubMetadataError(
@@ -990,6 +1022,7 @@ def ingest_song_from_llm_classification(
     conn: Connection,
     *,
     duration_seconds: int | None = None,
+    link_results: list[StubLinkResult] | None = None,
 ) -> int:
     """
     Insert a minimal song record from LLM-extracted classification data.
@@ -1017,6 +1050,7 @@ def ingest_song_from_llm_classification(
         through to stub insertion are disproportionately original works not yet on TouhouDB.
 
     Returns the internal ``songs.id``.
+    If supplied, ``link_results`` receives per-credit outcomes for post-commit reporting.
     """
     title = getattr(classification, "song_title", None) or "Unknown"
     has_lyrics = bool(getattr(classification, "vocalist_names", None))
@@ -1024,6 +1058,20 @@ def ingest_song_from_llm_classification(
     llm_is_original: bool | None = getattr(classification, "is_original_composition", None)
     album_title: str | None = getattr(classification, "album_title", None)
     original_ids = _stub_original_ids(original_song_names, conn)
+    results: list[StubLinkResult] = []
+    original_names = (
+        dict(
+            conn.execute(
+                sa.select(original_songs.c.id, original_songs.c.name).where(
+                    original_songs.c.id.in_(set(original_ids.values()))
+                )
+            )
+            .tuples()
+            .all()
+        )
+        if original_ids
+        else {}
+    )
     album_id = None
     if album_title:
         album_ids = (
@@ -1072,7 +1120,7 @@ def ingest_song_from_llm_classification(
         # artists.name has no unique constraint (touhoudb_id does), so we must
         # check for an existing row by name first to avoid creating duplicates.
         existing = conn.execute(
-            sa.select(artists.c.id)
+            sa.select(artists.c.id, artists.c.name)
             .where(
                 sa.or_(
                     artists.c.name.ilike(name),
@@ -1083,17 +1131,22 @@ def ingest_song_from_llm_classification(
         ).one_or_none()
         if existing is not None:
             artist_id = existing[0]
+            status: Literal["linked", "created"] = "linked"
+            matched_name = existing[1]
         else:
             artist_id = conn.execute(
                 pg_insert(artists)
                 .values(name=name, artist_type=artist_type, touhoudb_id=None)
                 .returning(artists.c.id)
             ).scalar_one()
+            status = "created"
+            matched_name = name
         conn.execute(
             pg_insert(song_artists)
             .values(song_id=song_id, artist_id=artist_id, role=role)
             .on_conflict_do_nothing()
         )
+        results.append(StubLinkResult("artist", name, status, artist_id, matched_name, role.value))
 
     circle_name = getattr(classification, "circle_name", None)
     if circle_name:
@@ -1118,8 +1171,14 @@ def ingest_song_from_llm_classification(
                 .on_conflict_do_nothing()
             )
             logger.debug("Linked original_song id=%d to stub song %d", original_id, song_id)
+            results.append(
+                StubLinkResult(
+                    "original", orig_name, "linked", original_id, original_names[original_id]
+                )
+            )
         else:
             logger.debug("No original_songs match for %r — skipping link", orig_name)
+            results.append(StubLinkResult("original", orig_name, "not_found"))
 
     # Link the unique album found before inserting any rows.
     if album_id is not None:
@@ -1142,6 +1201,9 @@ def ingest_song_from_llm_classification(
         logger.debug(
             "Linked stub song %d to album id=%d as track %d", song_id, album_id, next_track
         )
+        results.append(StubLinkResult("album", album_title or "", "linked", album_id))
+    elif album_title:
+        results.append(StubLinkResult("album", album_title, "not_found"))
 
     conn.execute(
         pg_insert(playlist_songs)
@@ -1154,4 +1216,6 @@ def ingest_song_from_llm_classification(
         .on_conflict_do_nothing()
     )
 
+    if link_results is not None:
+        link_results.extend(results)
     return song_id
