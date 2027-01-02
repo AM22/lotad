@@ -10,7 +10,7 @@ import pytest
 import sqlalchemy as sa
 from click.testing import CliRunner
 
-from lotad.cli.tasks import resolve, show
+from lotad.cli.tasks import _wizards, resolve, show
 from lotad.db.models import (
     SourceType,
     TaskStatus,
@@ -939,3 +939,35 @@ def test_duplicate_playlist_links(
         assert f"Playlist A (id=2)  video: {expected}" in result.output
         assert "Playlist B (id=1)  video: https://youtu.be/old?t=42 (multi-song)" in result.output
         assert "source: ?" not in result.output
+
+
+@pytest.mark.parametrize("choice,removed_id", [("1", 2), ("2", 1)])
+def test_resolve_deduplicate_songs_without_confirmation(
+    monkeypatch: pytest.MonkeyPatch, choice: str, removed_id: int
+) -> None:
+    engine = MagicMock()
+    monkeypatch.setattr(resolve, "get_engine", lambda: engine)
+    monkeypatch.setattr(_wizards, "get_engine", lambda: engine)
+    ctx = {
+        "task": {
+            "task_type": TaskType.DEDUPLICATE_SONGS,
+            "status": TaskStatus.OPEN,
+            "data": {"song_id": 7, "existing_playlist_id": 1, "new_playlist_id": 2},
+        },
+        "song": None,
+        "playlist_videos": {},
+    }
+    monkeypatch.setattr(resolve.manager, "get_task_with_context", MagicMock(return_value=ctx))
+    resolve_duplicate = MagicMock()
+    monkeypatch.setattr(resolve.manager, "resolve_deduplicate_songs", resolve_duplicate)
+
+    result = CliRunner().invoke(resolve.tasks_resolve, ["4"], input=f"{choice}\n")
+
+    assert result.exit_code == 0, result.exception
+    assert "Proceed?" not in result.output
+    resolve_duplicate.assert_called_once_with(
+        engine.begin.return_value.__enter__.return_value,
+        4,
+        remove_playlist_id=removed_id,
+        song_id=7,
+    )
